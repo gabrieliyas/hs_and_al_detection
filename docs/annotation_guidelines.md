@@ -1,102 +1,186 @@
 # Annotation Guidelines — Custom Contextual Dataset
 
-## 1. Label definitions (N / AL / HS)
+> **Revision note (29 November 2026).** The previous version told annotators to
+> "assign exactly one label". The dataset, however, records two independent
+> binary judgments per post (`HS` and `AL`), and the three-class `label` is
+> derived from them. This version describes the recorded procedure. It also
+> separates the *indicator* definitions (what annotators judge) from the
+> *class* definitions (what the derived label means), adds the `context_type`
+> taxonomy and the `target_group_attribute` field that the dataset already
+> contains, and moves reporting of agreement statistics to Chapter IV.
+
+## 0. What is recorded for each post
+
+| Field | Values | Recorded by | Section |
+|---|---|---|---|
+| `HS` | 0 / 1 | All three annotators, independently | 1.1 |
+| `AL` | 0 / 1 | All three annotators, independently | 1.2 |
+| `context_needed` | 0 / 1 | All three annotators, independently | 2.1 |
+| `label` | N / AL / HS | **Derived** from `HS` and `AL`; not judged directly | 1.4 |
+| `context_type` | taxonomy (see 2.2) | Single annotator | 2.2 |
+| `target_group`, `target_group_attribute` | see Section 4 | Single annotator | 4 |
+
+`collection_method`, `keyword_used`, and `post_date` are recorded when the post
+is collected. They are not annotator judgments.
 
 Read the target post together with as much of the available parent-message
-context as you need (see Section 2 for when to use context). Assign exactly
-one label.
+context as you need (see Section 2 for when context is needed). Make the
+`HS`, `AL`, and `context_needed` judgments independently of one another, except
+where a rule below says otherwise.
 
-**Neither (N)**
-The post does not insult, demean, attack, or express hatred toward any
-person or group, even once context is considered. Ordinary disagreement,
-criticism of ideas, policies, or public figures without personal insult,
-and neutral commentary all fall here.
+## 1. Label judgments
 
-**Abusive (AL)**
-The post is insulting, demeaning, vulgar, or hostile toward a specific
-person or group, but the hostility is NOT based on the target's
-membership in a protected group (see HS below). This includes general
-insults, profanity directed at a person, and hostility tied to something
-other than protected-attribute identity (e.g., mocking someone's opinion,
-intelligence, or behavior in a demeaning way).
+### 1.1 Hate speech indicator (`HS`)
 
-**Hate Speech (HS)**
-The post attacks, demeans, or expresses hatred toward a person or group
-specifically on the basis of a protected attribute — religion, ethnicity/
-race, gender or sexual orientation, disability/physical condition, or a
-comparable protected-group characteristic — whether the attack is
-explicit or only apparent once context is taken into account (e.g.,
-coded language, escalation, or a resolved ambiguous reference).
+Set **`HS` = 1** if the post attacks, demeans, or expresses hatred toward a
+person or group specifically on the basis of a protected attribute — religion,
+ethnicity/race, gender or sexual orientation, disability/physical condition, or
+a comparable protected-group characteristic — whether the attack is explicit or
+only apparent once context is taken into account (e.g., coded language,
+escalation, or a resolved ambiguous reference).
 
-**Priority rule:** if a post meets the criteria for HS, code it as HS
-regardless of whether it also contains abusive-language markers
-(vulgarity, general insults). This follows the convention that hate
-speech is treated as the narrower, more severe category that takes
-precedence when both apply (cf. Davidson et al., 2017).
+Set **`HS` = 0** otherwise. In particular:
 
-## 2. When is context needed? (context_needed = 0 / 1)
+- Merely mentioning a protected attribute, without attacking, demeaning, or
+  expressing hatred toward people on that basis, is `HS` = 0.
+- Hostility that is not based on a protected attribute is `HS` = 0.
 
-Set **context_needed = 1** if you cannot confidently assign a label using
-the target post text alone, and had to read one or more parent messages
-to resolve any of the following:
+### 1.2 Abusive language indicator (`AL`)
+
+Set **`AL` = 1** if the post contains abusive language: it is insulting,
+demeaning, vulgar, or hostile toward a specific person or group. This includes
+general insults, profanity directed at a person, and demeaning mockery of
+someone's opinion, intelligence, or behavior.
+
+Judge `AL` **independently of `HS`**. Do not set `AL` = 0 because the post is
+hate speech. A post that attacks a protected group using insults or vulgarity
+has `HS` = 1 and `AL` = 1.
+
+Set **`AL` = 0** if the post contains no such abusive language.
+
+### 1.3 Combinations of the two indicators
+
+| `HS` | `AL` | Meaning | Derived `label` |
+|---:|---:|---|---|
+| 0 | 0 | No abusive language and no attribute-based hatred | `N` |
+| 0 | 1 | Abusive language without attribute-based hatred | `AL` |
+| 1 | 0 | Attribute-based hatred without abusive language | `HS` |
+| 1 | 1 | Attribute-based hatred that also contains abusive language | `HS` |
+
+### 1.4 Derived label and priority rule
+
+The three-class label is **not chosen by annotators**. The pipeline derives it
+from the consolidated indicators (Section 3):
+
+1. if `HS` = 1, `label` = `HS`;
+2. otherwise, if `AL` = 1, `label` = `AL`;
+3. otherwise, `label` = `N`.
+
+This is the same rule used to map the Ibrohim & Budi (2019) benchmark, so both
+datasets share one label space. Stage 2 of the pipeline checks that every
+stored `label` agrees with the `HS` and `AL` columns under this rule.
+
+**Rationale for the priority rule.** Hate speech is treated as the narrower and
+more severe category, so a post that meets the `HS` criteria is classified as
+`HS` even when it also contains abusive language. A large share of hate speech
+also contains abusive language, so excluding such posts would remove the most
+common form of hate speech from the data. The rule is consistent with the
+three-class convention of Davidson et al. (2017), in which hate speech targeting
+a group is a separate class from offensive language that is not hate speech. The
+`HS` = 1, `AL` = 1 combination is kept in the two indicator columns for analysis
+but belongs to class `HS` for classification.
+
+**Class meanings (for the derived label).**
+
+- **Neither (`N`):** the post does not insult, demean, attack, or express hatred
+  toward any person or group, even once context is considered. Ordinary
+  disagreement, criticism of ideas, policies, or public figures without
+  personal insult, and neutral commentary all fall here.
+- **Abusive language (`AL`):** the post is insulting, demeaning, vulgar, or
+  hostile toward a specific person or group, but the hostility is **not** based
+  on a protected attribute (`HS` = 0, `AL` = 1).
+- **Hate speech (`HS`):** the post meets the `HS` criteria in Section 1.1,
+  whether or not it also contains abusive language.
+
+## 2. Context
+
+### 2.1 When is context needed? (`context_needed` = 0 / 1)
+
+Set **`context_needed` = 1** if you cannot confidently make the `HS` and `AL`
+judgments using the target post text alone, and had to read one or more parent
+messages to resolve any of the following:
 
 - **Ambiguous reference:** who or what "orang seperti kamu," "dia," "itu,"
   etc. actually refers to.
-- **Sarcasm/irony:** the literal wording contradicts the apparent
-  intended meaning.
-- **Coded language/euphemism:** a surface-neutral phrase carries a
-  harmful meaning known from the preceding conversation.
-- **Escalation:** the post's harmfulness only becomes apparent as part of
-  an escalating pattern across the thread.
+- **Sarcasm/irony:** the literal wording contradicts the apparent intended
+  meaning.
+- **Coded language/euphemism:** a surface-neutral phrase carries a harmful
+  meaning known from the preceding conversation.
+- **Escalation:** the post's harmfulness only becomes apparent as part of an
+  escalating pattern across the thread.
 - **Opinion-attack ambiguity:** whether the post is a general opinion
   statement or a targeted personal attack.
 - **Quotation/stance:** whether the post endorses or opposes a quoted or
   reported statement from an earlier message.
 
-Set **context_needed = 0** if the target post alone is sufficient to
-confidently assign the label — including posts that are explicitly and
+Set **`context_needed` = 0** if the target post alone is sufficient to
+confidently make the judgments, including posts that are explicitly and
 directly worded (no ambiguity to resolve).
 
-## 3. Tie-break / adjudication protocol
+### 2.2 Context type (`context_type`, single annotator)
 
-**For the 3-class label (N/AL/HS):**
-- All 3 annotators agree -> status = *Bulat* (unanimous). Use this label.
-- 2 of 3 agree -> status = *Mayoritas* (majority). Use the majority label.
-- All 3 give different labels (possible only with exactly 3 classes and 3
-  annotators) -> status = *Sengketa* (disputed). Escalate to a designated
-  4th adjudicator (e.g., thesis advisor or a separate reviewer), who reads
-  the target post and available context and gives the final ruling. Record
-  the adjudicator's label as final; keep the status flagged as adjudicated
-  for reporting in Chapter III.
+For posts with `context_needed` = 1, a single annotator records the main reason
+context was needed, using one of: ambiguous reference, sarcasm/irony, coded
+language/euphemism, escalation, opinion-attack ambiguity, quotation/stance, or
+other/mixed. Posts with `context_needed` = 0 are coded as *explicit* by
+definition. Use the value spellings of the dataset's `context_type` column.
+This field is descriptive, serves the qualitative analysis in Chapter IV, and
+is not a modelling target.
 
-**For context_needed (binary):**
-- All 3 agree -> *Bulat*.
-- 2 of 3 agree -> *Mayoritas*, use majority value.
-- (A 3-way split is not possible for a binary variable with 3 annotators,
-  so no adjudication step is needed here.)
+## 3. Consolidating the three annotators
 
-Report the label-agreement status and the context-needed-agreement status
-as two separate columns — they will often diverge.
+Each annotator judges `HS`, `AL`, and `context_needed` independently.
 
-## 4. Target group (descriptive field, single-annotator)
+- Each binary field is consolidated by majority vote of the three annotators:
+  3 of 3 agree → status *Bulat* (unanimous); 2 of 3 agree → status *Mayoritas*
+  (majority). With a binary field and three annotators a three-way split is
+  impossible, so no adjudication step is needed.
+- The three-class `label` is then derived (Section 1.4) from the consolidated
+  `HS` and `AL` values.
+- Record the agreement status of `HS`, `AL`, and `context_needed` as separate
+  fields, because they often diverge.
+- Agreement statistics and status counts are results; they are reported in
+  Chapter IV, not in Chapter III.
 
-Use the following generalized scheme (applies across all 3 labels, not
-just HS, since Abusive-language posts can target someone without
-targeting a protected attribute):
+> **[CONFIRM before use — delete this block once settled.]** The text above
+> assumes each *indicator* was consolidated by majority and the label was then
+> derived. If instead each annotator's own label was derived first
+> (`HS` → `HS`, else `AL` → `AL`, else `N`) and the three labels were then
+> majority-voted, the rule is different: all three labels can differ (*Sengketa*),
+> and such posts go to a designated fourth adjudicator, who reads the post and
+> its context and gives the final ruling, recorded as final and flagged as
+> adjudicated. The two procedures can give different labels for the same
+> annotator responses (for example, annotators giving (`HS`=1, `AL`=0),
+> (`HS`=0, `AL`=1), and (`HS`=0, `AL`=0) produce a *Sengketa* under the second
+> procedure but `N` under the first). Keep the one that was actually used.
 
-- `individual` — targets a specific named or clearly identifiable person,
-  not on the basis of protected-group membership.
+## 4. Target group (descriptive field, single annotator)
+
+Use the following generalized scheme (it applies across all three classes, not
+just `HS`, since abusive-language posts can target someone without targeting a
+protected attribute):
+
+- `individual` — targets a specific named or clearly identifiable person, not
+  on the basis of protected-group membership.
 - `protected_group` — targets a group defined by a protected attribute
-  (religion, ethnicity/race, gender, disability, etc.). Optionally note
-  which attribute in a free-text comment for descriptive richness — this
-  does not need its own structured column.
-- `non_protected_group` — targets a group not defined by a protected
-  attribute (e.g., a political party, a fanbase, a profession).
-- `institution_policy_idea` — targets an institution, policy, or idea
-  rather than a person or group.
-- `none` — no identifiable target (typically Neither-labeled posts).
+  (religion, ethnicity/race, gender, disability, etc.). Record which attribute
+  in `target_group_attribute`.
+- `non_protected_group` — targets a group not defined by a protected attribute
+  (e.g., a political party, a fanbase, a profession).
+- `institution_policy_idea` — targets an institution, policy, or idea rather
+  than a person or group.
+- `none` — no identifiable target (typically `N` posts).
 - `unclear` — a target exists but cannot be confidently categorized.
 
-This field does not require a separate Fleiss' kappa — it is descriptive
-context for the qualitative analysis in Chapter IV, not a modelling
-target.
+These fields do not require a separate Fleiss' kappa; they are descriptive
+context for the qualitative analysis in Chapter IV, not modelling targets.
