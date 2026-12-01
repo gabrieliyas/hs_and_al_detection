@@ -8,6 +8,7 @@
 > *class* definitions (what the derived label means), adds the `context_type`
 > taxonomy and the `target_group_attribute` field that the dataset already
 > contains, and moves reporting of agreement statistics to Chapter IV.
+> The consolidation procedure in Section 3 was confirmed on 1 December 2026.
 
 ## 0. What is recorded for each post
 
@@ -22,6 +23,8 @@
 
 `collection_method`, `keyword_used`, and `post_date` are recorded when the post
 is collected. They are not annotator judgments.
+
+**Terminology.** `HS` and `AL` are binary *indicators*; their values are 0 or 1. `label` is the derived three-class variable, and its values (`N`, `AL`, `HS`; written *Netral*, *Bahasa Abusif*, *Ujaran Kebencian* in the agreement sheet) are the *classes*. Annotators assign indicator values only; they never choose a class. Note that `HS` and `AL` name both an indicator (a column) and a class code, so state which one is meant.
 
 Read the target post together with as much of the available parent-message
 context as you need (see Section 2 for when context is needed). Make the
@@ -75,6 +78,12 @@ from the consolidated indicators (Section 3):
 1. if `HS` = 1, `label` = `HS`;
 2. otherwise, if `AL` = 1, `label` = `AL`;
 3. otherwise, `label` = `N`.
+
+| Class code | Raw export value | Agreement-sheet name |
+|---|---|---|
+| `N` | `neither` | Netral |
+| `AL` | `abusive_language` | Bahasa Abusif |
+| `HS` | `hate_speech` | Ujaran Kebencian |
 
 This is the same rule used to map the Ibrohim & Budi (2019) benchmark, so both
 datasets share one label space. Stage 2 of the pipeline checks that every
@@ -139,30 +148,24 @@ is not a modelling target.
 
 ## 3. Consolidating the three annotators
 
-Each annotator judges `HS`, `AL`, and `context_needed` independently.
+Each annotator filled in a separate sheet with the `HS`, `AL`, and
+`context_needed` values (0 or 1) for every post, working independently. The
+three sheets were combined into one agreement sheet with, for each post: the
+post ID, the three annotators' `HS`, `AL`, and `context_needed` values, the
+final values, the final label, the label status, and the context status.
 
-- Each binary field is consolidated by majority vote of the three annotators:
-  3 of 3 agree → status *Bulat* (unanimous); 2 of 3 agree → status *Mayoritas*
-  (majority). With a binary field and three annotators a three-way split is
-  impossible, so no adjudication step is needed.
-- The three-class `label` is then derived (Section 1.4) from the consolidated
-  `HS` and `AL` values.
-- Record the agreement status of `HS`, `AL`, and `context_needed` as separate
-  fields, because they often diverge.
-- Agreement statistics and status counts are results; they are reported in
-  Chapter IV, not in Chapter III.
-
-> **[CONFIRM before use — delete this block once settled.]** The text above
-> assumes each *indicator* was consolidated by majority and the label was then
-> derived. If instead each annotator's own label was derived first
-> (`HS` → `HS`, else `AL` → `AL`, else `N`) and the three labels were then
-> majority-voted, the rule is different: all three labels can differ (*Sengketa*),
-> and such posts go to a designated fourth adjudicator, who reads the post and
-> its context and gives the final ruling, recorded as final and flagged as
-> adjudicated. The two procedures can give different labels for the same
-> annotator responses (for example, annotators giving (`HS`=1, `AL`=0),
-> (`HS`=0, `AL`=1), and (`HS`=0, `AL`=0) produce a *Sengketa* under the second
-> procedure but `N` under the first). Keep the one that was actually used.
+- **Final values.** Each final indicator value is the majority of the three
+  annotators: 3 of 3 agree → status *Bulat* (unanimous); 2 of 3 agree → status
+  *Mayoritas* (majority). With a binary value and three annotators a tie is
+  impossible, so no adjudication step and no fourth adjudicator is needed.
+- **Final label.** The final label is derived in the agreement sheet from the
+  *final* `HS` and `AL` values, not from any individual annotator's judgments:
+  if final `HS` = 1, "Ujaran Kebencian"; otherwise, if final `AL` = 1,
+  "Bahasa Abusif"; otherwise "Netral". This is the rule in Section 1.4.
+- **Status columns.** The label status and the context status are recorded in
+  separate columns, because they often diverge.
+- **Reporting.** Agreement statistics and status counts are results; they are
+  reported in Chapter IV, not in Chapter III.
 
 ## 4. Target group (descriptive field, single annotator)
 
