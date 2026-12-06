@@ -76,7 +76,7 @@ def load(path: Path) -> pd.DataFrame:
         raise SystemExit(f"Columns not found: {missing}\nFound: {df.columns.tolist()}")
     df["label"] = df["label"].map(LABEL_MAP)
     if df["label"].isna().any():
-        raise SystemExit("Unrecognised label values; expected N/AL/HS or the long spellings.")
+        raise SystemExit("Unrecognized label values; expected N/AL/HS or the long spellings.")
     for col in ["HS", "AL", "context_needed"]:
         df[col] = pd.to_numeric(df[col], errors="raise").astype(int)
     if "context_type" not in df.columns:
@@ -120,7 +120,9 @@ def write_outputs(cands: pd.DataFrame, out_dir: Path, n_parents: int) -> None:
     """Write the CSV and a readable Markdown file with masked text."""
     out_dir.mkdir(parents=True, exist_ok=True)
     keep = ["group", "post_id", "label", "HS", "AL", "context_needed", "context_type",
-            "target_group", "target_group_attribute"]
+            "target_group", "target_group_attribute",
+            # check these before quoting a post as a genuine example
+            "collection_method", "keyword_used", "post_date"]
     keep = [c for c in keep if c in cands.columns]
     table = cands[keep].copy()
     table["target_text"] = cands["target_text"].map(mask)
