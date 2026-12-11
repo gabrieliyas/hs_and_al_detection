@@ -20,7 +20,7 @@ Two steps, run from the repository root.
    used as insults); 0 otherwise. Code the wording only. Do not judge whether
    the post is abusive as a whole.
 
-2. Summarize:
+2. Summarise:
        python al_lexical_audit.py summarize
 
    This joins the key and prints, for each class, the share of posts coded 1
@@ -86,8 +86,19 @@ def draw(args: argparse.Namespace) -> None:
           f"{AUDIT_DIR}/key.csv. Do not open key.csv before coding.")
 
 
-def summarize(_: argparse.Namespace) -> None:
-    """Join the coded sheet with the key and print shares with intervals."""
+def report(name: str, sub: pd.DataFrame) -> None:
+    """Print one share with its Wilson interval."""
+    k, n = int(sub["has_abusive_word"].sum()), len(sub)
+    lo, hi = wilson(k, n)
+    print(f"  {name}: {k}/{n} = {100 * k / n:.1f}%  (95% CI {100 * lo:.1f} to {100 * hi:.1f})")
+
+
+def summarize(args: argparse.Namespace) -> None:
+    """Join the coded sheet with the key and print shares with intervals.
+
+    Pass --csv (the contextual dataset) to also split the AL posts by
+    context_needed. Do NOT run `draw` again: it overwrites the coded sheet.
+    """
     sheet = pd.read_csv(AUDIT_DIR / "coding_sheet.csv")
     key = pd.read_csv(AUDIT_DIR / "key.csv")
     coded = sheet["has_abusive_word"]
@@ -96,9 +107,13 @@ def summarize(_: argparse.Namespace) -> None:
     merged = sheet.merge(key, on="post_id")
     print("Share of posts whose target text contains an abusive word or phrase\n")
     for label, sub in merged.groupby("label"):
-        k, n = int(sub["has_abusive_word"].sum()), len(sub)
-        lo, hi = wilson(k, n)
-        print(f"  {label}: {k}/{n} = {100 * k / n:.1f}%  (95% CI {100 * lo:.1f} to {100 * hi:.1f})")
+        report(label, sub)
+    if args.csv:
+        extra = pd.read_csv(args.csv)[["post_id", "context_needed"]]
+        al = merged[merged["label"] == "AL"].merge(extra, on="post_id")
+        print("\nAL posts split by context_needed (0 = explicit, 1 = needs context)\n")
+        for flag, sub in al.groupby("context_needed"):
+            report(f"context_needed = {flag}", sub)
 
 
 def main() -> None:
@@ -110,6 +125,8 @@ def main() -> None:
     p_draw.add_argument("--seed", type=int, default=42)
     p_draw.set_defaults(func=draw)
     p_sum = sub.add_parser("summarize", help="summarise the coded sheet")
+    p_sum.add_argument("--csv", type=Path, default=None,
+                       help="contextual dataset, to split AL posts by context_needed")
     p_sum.set_defaults(func=summarize)
     args = parser.parse_args()
     args.func(args)
