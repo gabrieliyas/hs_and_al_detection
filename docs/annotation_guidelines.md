@@ -170,7 +170,7 @@ messages to resolve any of the following:
   escalating pattern across the thread.
 - **Opinion-attack ambiguity:** whether the post is a general opinion
   statement or a targeted personal attack.
-- **Quotation/stance:** whether the post endorses or opposes a quoted or
+- **Quotation/counter-speech:** whether the post endorses or opposes a quoted or
   reported statement from an earlier message.
 
 Set **`context_needed` = 0** if the target post alone is sufficient to
