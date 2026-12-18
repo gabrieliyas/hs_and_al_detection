@@ -39,7 +39,7 @@
 `collection_method`, `keyword_used`, and `post_date` are recorded when the post
 is collected. They are not annotator judgments.
 
-**Terminology.** `HS` and `AL` are binary *indicators*; their values are 0 or 1. `label` is the derived three-class variable, and its values (`N`, `AL`, `HS`; written *Netral*, *Bahasa Abusif*, *Ujaran Kebencian* in the agreement sheet) are the *classes*. Annotators assign indicator values only; they never choose a class. Note that `HS` and `AL` name both an indicator (a column) and a class code, so state which one is meant. In Indonesian text, *ujaran kebencian* (hate speech) and *bahasa abusif* (abusive language) follow Chapter II, Sections 2.1.5 and 2.1.6.
+**Terminology.** `HS` and `AL` are binary *indicators*; their values are 0 or 1. `label` is the derived three-class variable, and its values (`N`, `AL`, `HS`; written *Nonofensif*, *Bahasa Abusif*, *Ujaran Kebencian* in the agreement sheet) are the *classes*. Annotators assign indicator values only; they never choose a class. Note that `HS` and `AL` name both an indicator (a column) and a class code, so state which one is meant. In Indonesian text, *ujaran kebencian* (hate speech) and *bahasa abusif* (abusive language) follow Chapter II, Sections 2.1.5 and 2.1.6.
 
 Read the target post together with as much of the available parent-message
 context as you need (see Section 2 for when context is needed). Make the
@@ -110,7 +110,7 @@ from the consolidated indicators (Section 3):
 
 | Class code | Raw export value | Agreement-sheet name |
 |---|---|---|
-| `N` | `neither` | Netral |
+| `N` | `neither` | Nonofensif |
 | `AL` | `abusive_language` | Bahasa Abusif |
 | `HS` | `hate_speech` | Ujaran Kebencian |
 
@@ -201,7 +201,7 @@ final values, the final label, the label status, and the context status.
 - **Final label.** The final label is derived in the agreement sheet from the
   *final* `HS` and `AL` values, not from any individual annotator's judgments:
   if final `HS` = 1, "Ujaran Kebencian"; otherwise, if final `AL` = 1,
-  "Bahasa Abusif"; otherwise "Netral". This is the rule in Section 1.4.
+  "Bahasa Abusif"; otherwise "Nonofensif". This is the rule in Section 1.4.
 - **Status columns.** The label status and the context status are recorded in
   separate columns, because they often diverge.
 - **Reporting.** Agreement statistics and status counts are results; they are
