@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from compute_seed_sd import RunProbs, seed_sd_table, summarize_seed_sd
+from analysis.seed_variance.compute_seed_sd import RunProbs, seed_sd_table, summarize_seed_sd
 from experiment_utils import LABEL2ID
 
 DEFAULT_CSV = "data/processed/ctx_matched_subset.csv"

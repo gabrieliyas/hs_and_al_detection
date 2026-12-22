@@ -6,6 +6,9 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 
+audit/*
+!audit/.gitkeep
+
 # --- Model checkpoints and deployment artefacts ---
 models/**
 !models/.gitkeep
