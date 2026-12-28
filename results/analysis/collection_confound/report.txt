@@ -1,0 +1,69 @@
+File: data/raw/contextual_dataset.csv
+Rows: 1800
+Duplicate post_id: 0
+
+--- collection_method x label (counts)
+label              abusive_language  hate_speech  neither  Total
+collection_method                                               
+browsing                          0            0      600    600
+keyword_search                  600          600        0   1200
+Total                           600          600      600   1800
+--- percentage within label
+label              abusive_language  hate_speech  neither
+collection_method                                        
+browsing                        0.0          0.0    100.0
+keyword_search                100.0        100.0      0.0
+Cramér's V: 1.000
+
+=== Complete context (context_size_available = 4): 900 rows
+--- collection_method x label (counts)
+label              abusive_language  hate_speech  neither  Total
+collection_method                                               
+browsing                          0            0      300    300
+keyword_search                  300          300        0    600
+Total                           300          300      300    900
+--- percentage within label
+label              abusive_language  hate_speech  neither
+collection_method                                        
+browsing                        0.0          0.0    100.0
+keyword_search                100.0        100.0      0.0
+Cramér's V: 1.000
+
+=== Quota cells: parent count x context_needed x class
+label                                  abusive_language  hate_speech  neither  Total
+context_size_available context_needed                                               
+1                      0                             25           25       35     85
+                       1                             25           25       15     65
+2                      0                             50           40       70    160
+                       1                             50           60       30    140
+3                      0                             75           60      105    240
+                       1                             75           90       45    210
+4                      0                            150          110      210    470
+                       1                            150          190       90    430
+Total                                               600          600      600   1800
+
+=== Posts with keyword_used, per class
+label
+abusive_language    600
+hate_speech         600
+neither               0
+--- target text contains its keyword (substring)
+                  contains_keyword    n  percent
+label                                           
+abusive_language               353  600     58.8
+hate_speech                    353  600     58.8
+
+Unreadable dates: 0
+=== Post month x class
+label      abusive_language  hate_speech  neither
+post_date                                        
+2016-09                   1            0        0
+2024-05                   1            0        0
+2024-11                   1            0        0
+2025-01                   1            0        0
+2026-01                   1            0        0
+2026-03                   3            0        0
+2026-06                   0            1        0
+2026-07                   1            0      371
+2026-08                 551          592      157
+2026-09                  40            7       72
