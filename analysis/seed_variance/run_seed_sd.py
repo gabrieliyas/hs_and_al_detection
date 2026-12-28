@@ -1,18 +1,11 @@
-"""Command-line runner for compute_seed_sd.py ([SD_seed] estimate).
+"""Estimate the between-seed SD of macro-F1 from saved cross-validation runs.
 
-Place this file and compute_seed_sd.py in the repository root, next to
-experiment_utils.py, and run from that folder:
+Reads <root>/<C*>/fold_*/seed_*/predictions.csv (columns y_true, y_pred).
+No model is run and no saved file is modified.
 
-    python run_seed_sd.py --demo      # proves the script runs (synthetic data)
-    python run_seed_sd.py             # real run on your saved probabilities
-
-Real run: for every condition, seed and fold it loads one .npy file holding
-the held-out softmax probabilities, shape (n_examples_in_fold, 3), with rows
-in the original row order of data/processed/ctx_matched_subset.csv (the order
-of ``np.where(fold == k)``). Edit --pattern if your files are named or stored
-differently.
+Run from the repository root:
+    python analysis/seed_variance/run_seed_sd.py
 """
-
 from __future__ import annotations
 
 import argparse
@@ -20,106 +13,103 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import f1_score
 
-from analysis.seed_variance.compute_seed_sd import RunProbs, seed_sd_table, summarize_seed_sd
-from experiment_utils import LABEL2ID
-
-DEFAULT_CSV = "data/processed/ctx_matched_subset.csv"
-DEFAULT_PATTERN = "results/predictions/{condition}/seed{seed}_fold{fold}.npy"
-DEFAULT_CONDITIONS = [f"E3-IndoBERTweet-C{n}" for n in range(5)]
-DEFAULT_SEEDS = (1, 2)
-OUTPUT_CSV = Path("results/tables/seed_sd.csv")
+DEFAULT_ROOT = "results/runs/left_truncation_v2/stage_14/e3_indobertweet"
+DEFAULT_OUT = "results/analysis/seed_variance/e3_indobertweet"
 
 
-def load_real_inputs(
-    csv_path: str,
-    pattern: str,
-    conditions: list[str],
-    seeds: tuple[int, ...],
-) -> tuple[np.ndarray, list[np.ndarray], RunProbs]:
-    """Read labels, fold assignment and per-run probabilities from disk."""
-    df = pd.read_csv(csv_path)
-    y_true = df["label"].map(LABEL2ID).to_numpy()
-    fold_values = sorted(df["fold"].unique())
-    fold_indices = [np.where(df["fold"].to_numpy() == f)[0] for f in fold_values]
-
-    runs: RunProbs = {}
-    missing: list[str] = []
-    for condition in conditions:
-        runs[condition] = {}
-        for seed in seeds:
-            arrays = []
-            for fold_pos, fold_value in enumerate(fold_values):
-                path = Path(pattern.format(condition=condition, seed=seed, fold=fold_value))
-                if not path.exists():
-                    missing.append(str(path))
-                    continue
-                probs = np.load(path)
-                expected = (len(fold_indices[fold_pos]), len(LABEL2ID))
-                if probs.shape != expected:
-                    raise ValueError(f"{path}: shape {probs.shape}, expected {expected}")
-                arrays.append(probs)
-            runs[condition][seed] = arrays
-
-    if missing:
-        shown = "\n  ".join(missing[:10])
-        raise FileNotFoundError(
-            f"{len(missing)} probability file(s) not found. First ones:\n  {shown}\n"
-            "Check --pattern, --conditions and --seeds."
-        )
-    return y_true, fold_indices, runs
+def load_runs(condition_dir: Path) -> dict[int, dict[str, pd.DataFrame]]:
+    """Return {seed: {fold name: predictions}} for one context condition."""
+    runs: dict[int, dict[str, pd.DataFrame]] = {}
+    for path in sorted(condition_dir.glob("fold_*/seed_*/predictions.csv")):
+        seed = int(path.parent.name.split("_")[1])
+        df = pd.read_csv(path)
+        if not {"y_true", "y_pred"}.issubset(df.columns):
+            raise SystemExit(f"{path}: need y_true and y_pred, "
+                             f"found {df.columns.tolist()}")
+        runs.setdefault(seed, {})[path.parent.parent.name] = df
+    return runs
 
 
-def make_demo_inputs() -> tuple[np.ndarray, list[np.ndarray], RunProbs]:
-    """Synthetic data only: the printed numbers have no meaning."""
-    rng = np.random.default_rng(0)
-    n, n_folds = 900, 5
-    y_true = np.repeat([0, 1, 2], n // 3)
-    order = rng.permutation(n)
-    fold_indices = [np.sort(order[i::n_folds]) for i in range(n_folds)]
+def macro_f1(df: pd.DataFrame, labels: list) -> float:
+    return float(f1_score(df["y_true"], df["y_pred"], labels=labels,
+                          average="macro", zero_division=0))
 
-    def one_run() -> list[np.ndarray]:
-        out = []
-        for idx in fold_indices:
-            logits = rng.normal(0, 1.0, (len(idx), 3))
-            logits[np.arange(len(idx)), y_true[idx]] += 1.5
-            exp = np.exp(logits)
-            out.append(exp / exp.sum(axis=1, keepdims=True))
-        return out
 
-    runs: RunProbs = {f"demo-C{c}": {1: one_run(), 2: one_run()} for c in range(5)}
-    return y_true, fold_indices, runs
+def condition_stats(name: str, runs: dict, expected_rows: int) -> tuple:
+    """Per-seed pooled scores and seed SDs, in percentage points."""
+    seeds = sorted(runs)
+    if len(seeds) < 2:
+        raise SystemExit(f"{name}: at least two seeds are required")
+    folds = sorted(runs[seeds[0]])
+    if any(sorted(runs[s]) != folds for s in seeds):
+        raise SystemExit(f"{name}: seeds do not cover the same folds")
+
+    pooled = {s: pd.concat([runs[s][f] for f in folds], ignore_index=True)
+              for s in seeds}
+    for s, df in pooled.items():
+        if len(df) != expected_rows:
+            raise SystemExit(f"{name} seed {s}: {len(df)} pooled rows, "
+                             f"expected {expected_rows}")
+    labels = sorted(set(pooled[seeds[0]]["y_true"]))
+    if len(labels) != 3:
+        raise SystemExit(f"{name}: expected 3 classes, found {labels}")
+
+    for f in folds:  # every seed must be evaluated on the same held-out labels
+        first = runs[seeds[0]][f]["y_true"].to_numpy()
+        for s in seeds[1:]:
+            if not np.array_equal(first, runs[s][f]["y_true"].to_numpy()):
+                raise SystemExit(f"{name} {f}: y_true differs between seeds")
+
+    scores = {s: 100 * macro_f1(pooled[s], labels) for s in seeds}
+    fold_f1 = np.array([[100 * macro_f1(runs[s][f], labels) for f in folds]
+                        for s in seeds])
+    stats = {
+        "condition": name,
+        "n_seeds": len(seeds),
+        "n_folds": len(folds),
+        "mean_macro_f1": float(np.mean(list(scores.values()))),
+        "pooled_sd": float(np.std(list(scores.values()), ddof=1)),
+        "fold_level_sd": float(np.sqrt(np.mean(
+            fold_f1.std(axis=0, ddof=1) ** 2))),
+    }
+    per_seed = [{"condition": name, "seed": s, "macro_f1": v}
+                for s, v in scores.items()]
+    return stats, per_seed
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--demo", action="store_true", help="run on synthetic data")
-    parser.add_argument("--csv", default=DEFAULT_CSV)
-    parser.add_argument("--pattern", default=DEFAULT_PATTERN)
-    parser.add_argument("--conditions", nargs="+", default=DEFAULT_CONDITIONS)
-    parser.add_argument("--seeds", nargs="+", type=int, default=list(DEFAULT_SEEDS))
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--root", type=Path, default=Path(DEFAULT_ROOT))
+    parser.add_argument("--out", type=Path, default=Path(DEFAULT_OUT))
+    parser.add_argument("--expected-rows", type=int, default=900)
     args = parser.parse_args()
 
-    if args.demo:
-        print("*** DEMO: synthetic data, the numbers below are meaningless ***\n")
-        y_true, fold_indices, runs = make_demo_inputs()
-    else:
-        y_true, fold_indices, runs = load_real_inputs(
-            args.csv, args.pattern, args.conditions, tuple(args.seeds)
-        )
+    conditions = sorted(p for p in args.root.glob("C*") if p.is_dir())
+    if not conditions:
+        raise SystemExit(f"No C* folders under {args.root}")
 
-    table = seed_sd_table(y_true, fold_indices, runs)
-    summary = summarize_seed_sd(table)
+    table, per_seed = [], []
+    for directory in conditions:
+        stats, rows = condition_stats(
+            directory.name, load_runs(directory), args.expected_rows)
+        table.append(stats)
+        per_seed += rows
 
+    table, per_seed = pd.DataFrame(table), pd.DataFrame(per_seed)
+    args.out.mkdir(parents=True, exist_ok=True)
+    table.to_csv(args.out / "seed_sd.csv", index=False)
+    per_seed.to_csv(args.out / "per_seed_macro_f1.csv", index=False)
+
+    print(per_seed.round(3).to_string(index=False))
+    print()
     print(table.round(3).to_string(index=False))
-    print("\nSummary (macro-F1 percentage points):")
-    for key, value in summary.items():
-        print(f"  {key}: {value:.3f}" if isinstance(value, float) else f"  {key}: {value}")
-
-    if not args.demo:
-        OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
-        table.to_csv(OUTPUT_CSV, index=False)
-        print(f"\nSaved per-condition table to {OUTPUT_CSV}")
+    # Root mean square across conditions (assumes similar seed noise).
+    for column in ["pooled_sd", "fold_level_sd"]:
+        value = np.sqrt(np.mean(table[column] ** 2))
+        print(f"SD_seed ({column}, percentage points): {value:.3f}")
+    print(f"Saved to {args.out}")
 
 
 if __name__ == "__main__":

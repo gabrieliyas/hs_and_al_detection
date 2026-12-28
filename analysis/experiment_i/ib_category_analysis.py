@@ -1,26 +1,26 @@
-"""Post-hoc analysis of Experiment I by hate speech category.
+"""Post-hoc Experiment I analysis by hate speech category.
 
-This script does NOT train or run any model. It only reads the saved
-predictions.csv and probabilities.npy files under
+No model is trained or run. The script reads the saved predictions.csv and
+probabilities.npy under
 results/runs/left_truncation_v2/experiment_i/{indobertweet,xlmr}/seed_*/,
-joins the category columns from the raw file, and computes:
+joins the category columns of the raw file, and reports:
 
-1. HS-class recall on the HS test posts: all, attribute-based, other
-   invective/slander only, and (if n is large enough) each attribute category;
+1. HS recall on HS test posts: all, attribute-based, "other invective/slander"
+   only, and each attribute category;
 2. where the misses go (AL or N);
-3. the recall difference, attribute-based minus other-only;
-4. a sensitivity test: the same predictions re-scored against alternative
-   gold labels, without retraining the model.
+3. the recall gap (attribute-based minus other only);
+4. a sensitivity check: the same predictions rescored against alternative
+   gold labels, without retraining.
 
 The unit of analysis is the test post. The five seeds are repeated runs on the
-same posts, so confidence intervals are bootstrapped over posts (averaging
-across seeds within each resample) rather than by stacking seeds. Wilson
-intervals are used only for the seed-ensembled predictions.
+same posts, so intervals come from a bootstrap over posts (averaging seeds in
+each resample), not from pooling seeds. Wilson intervals are used only for the
+seed-ensembled predictions.
 
 Run from the repository root:
     python analysis/experiment_i/ib_category_analysis.py
-Outputs are written to results/analysis/e1_category/ (not results/runs/, which
-holds hash-indexed directories).
+Outputs go to results/analysis/e1_category/ (not results/runs/, which holds
+hash-indexed directories).
 """
 from __future__ import annotations
 
@@ -35,8 +35,8 @@ CID = {name: i for i, name in enumerate(CLASSES)}
 N_ID, AL_ID, HS_ID = CID["N"], CID["AL"], CID["HS"]
 BACKBONES = ("indobertweet", "xlmr")
 ATTR = ["HS_Religion", "HS_Race", "HS_Physical", "HS_Gender"]
-ATTR_NAMES = {"HS_Religion": "agama", "HS_Race": "ras",
-              "HS_Physical": "fisik", "HS_Gender": "gender"}
+ATTR_NAMES = {"HS_Religion": "religion", "HS_Race": "race",
+              "HS_Physical": "physical", "HS_Gender": "gender"}
 CAT_COLS = ATTR + ["HS_Other"]
 
 
@@ -46,25 +46,25 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--raw-text-col", default="Tweet")
     p.add_argument("--test", default="data/processed/ib_test.csv")
     p.add_argument("--cleaned", default="data/processed/ib_cleaned.csv",
-                   help="dipakai hanya jika ib_test.csv tidak memuat text_raw, HS, Abusive")
+                   help="used only if ib_test.csv lacks text_raw, HS, Abusive")
     p.add_argument("--runs", default="results/runs/left_truncation_v2/experiment_i")
     p.add_argument("--out", default="results/analysis/e1_category")
     p.add_argument("--n-boot", type=int, default=10_000)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--min-n", type=int, default=30,
-                   help="n minimum agar subkelompok dilaporkan (pertimbangan penulis)")
+                   help="minimum n for a subgroup to be reportable (judgement call)")
     p.add_argument("--expected-rows", type=int, default=1910)
     return p.parse_args()
 
 
 # ---------------------------------------------------------------- data
 def load_test_with_categories(args: argparse.Namespace) -> pd.DataFrame:
-    """Load ib_test.csv (row order preserved) and join the categories."""
+    """Load ib_test.csv (row order kept) and join the category columns."""
     test = pd.read_csv(args.test)
     if len(test) != args.expected_rows:
-        raise ValueError(f"{args.test} memuat {len(test)} baris; diharapkan {args.expected_rows}")
+        raise ValueError(f"{args.test} has {len(test)} rows; expected {args.expected_rows}")
     if not {"clean_text", "label"}.issubset(test.columns):
-        raise KeyError("ib_test.csv harus memuat clean_text dan label")
+        raise KeyError("ib_test.csv must contain clean_text and label")
 
     need = {"text_raw", "HS", "Abusive"}
     if not need.issubset(test.columns):
@@ -72,7 +72,7 @@ def load_test_with_categories(args: argparse.Namespace) -> pd.DataFrame:
         test = test.drop(columns=[c for c in need if c in test.columns])
         test = test.merge(cleaned, on="clean_text", how="left", validate="m:1")
         if test[list(need)].isna().any().any():
-            raise ValueError("Sebagian clean_text uji tidak ditemukan pada berkas bersih")
+            raise ValueError("Some test clean_text values are not in the cleaned file")
 
     raw = pd.read_csv(args.raw, encoding="latin-1").rename(
         columns={args.raw_text_col: "text_raw"})
@@ -81,7 +81,7 @@ def load_test_with_categories(args: argparse.Namespace) -> pd.DataFrame:
         df["key"] = df["text_raw"].astype(str).str.strip()
     lookup = raw[keys + CAT_COLS + ["HS_Weak"]].drop_duplicates()
     ambiguous = lookup.duplicated(subset=keys, keep=False)
-    print(f"Kunci dengan profil kategori berbeda (salinan pertama dipakai): "
+    print(f"Keys with differing category profiles (first copy used): "
           f"{lookup.loc[ambiguous, 'key'].nunique()}")
     lookup = lookup.drop_duplicates(subset=keys, keep="first")
 
@@ -89,33 +89,33 @@ def load_test_with_categories(args: argparse.Namespace) -> pd.DataFrame:
     test = test.merge(lookup, on=keys, how="left", validate="m:1", indicator=True)
     if len(test) != n_before or (test["_merge"] != "both").any():
         bad = test.loc[test["_merge"] != "both", "text_raw"].head(10).to_string()
-        raise ValueError(f"Baris uji tanpa pasangan kategori:\n{bad}")
+        raise ValueError(f"Test rows without a category match:\n{bad}")
     test = test.drop(columns="_merge").reset_index(drop=True)
 
     derived = np.where(test["HS"] == 1, "HS", np.where(test["Abusive"] == 1, "AL", "N"))
     if not np.array_equal(derived, test["label"].astype(str).to_numpy()):
-        raise ValueError("label pada ib_test.csv tidak sesuai aturan prioritas HS/Abusive")
+        raise ValueError("ib_test.csv labels do not follow the HS-priority rule")
     return test
 
 
 def load_runs(root: Path, backbone: str, y_str: np.ndarray):
-    """Load per-seed predictions and verify alignment with the test file."""
+    """Load per-seed predictions and check alignment with the test file."""
     dirs = sorted((root / backbone).glob("seed_*"), key=lambda p: int(p.name.split("_")[1]))
     if not dirs:
-        raise FileNotFoundError(f"Tidak ada seed_* pada {root / backbone}")
+        raise FileNotFoundError(f"No seed_* folders in {root / backbone}")
     seeds, preds, probs = [], [], []
     for d in dirs:
         df = pd.read_csv(d / "predictions.csv")
         if not np.array_equal(df["row_id"].to_numpy(), np.arange(len(y_str))):
-            raise ValueError(f"{d}: row_id bukan 0..n-1 sesuai urutan berkas uji")
+            raise ValueError(f"{d}: row_id is not 0..n-1 in test-file order")
         if not np.array_equal(df["y_true"].astype(str).to_numpy(), y_str):
-            raise ValueError(f"{d}: y_true tidak sama dengan label ib_test.csv")
+            raise ValueError(f"{d}: y_true differs from ib_test.csv labels")
         yp = df["y_pred"].astype(str).map(CID)
         if yp.isna().any():
-            raise ValueError(f"{d}: y_pred memuat label di luar {CLASSES}")
+            raise ValueError(f"{d}: y_pred has labels outside {CLASSES}")
         p = np.load(d / "probabilities.npy", allow_pickle=False)
         if not np.array_equal(p.argmax(axis=1), yp.to_numpy()):
-            raise ValueError(f"{d}: argmax probabilitas != y_pred; periksa urutan CLASSES")
+            raise ValueError(f"{d}: probability argmax != y_pred; check CLASSES order")
         seeds.append(int(d.name.split("_")[1]))
         preds.append(yp.to_numpy(dtype=np.int64))
         probs.append(p)
@@ -133,7 +133,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def f1_from_cm(cm: np.ndarray) -> np.ndarray:
-    """cm[..., true, pred] -> per-class F1 (0 when the denominator is zero)."""
+    """cm[..., true, pred] -> per-class F1 (0 if denominator is 0)."""
     tp = np.einsum("...ii->...i", cm)
     fp = cm.sum(axis=-2) - tp
     fn = cm.sum(axis=-1) - tp
@@ -147,7 +147,7 @@ def cm_single(y_true: np.ndarray, y_pred: np.ndarray, keep: np.ndarray) -> np.nd
 
 
 def boot_ratio(num, den, g, idx):
-    """Weighted ratio sum(num*g)/sum(den*g) for each index resample."""
+    """Ratio sum(num*g)/sum(den*g) in each bootstrap resample."""
     ng = (num * g)[idx].sum(axis=1)
     dg = (den * g)[idx].sum(axis=1)
     return np.where(dg > 0, ng / np.where(dg > 0, dg, 1), np.nan)
@@ -166,13 +166,13 @@ def recall_analysis(test, preds, probs, backbone, rng, args):
     attr_any = (test[ATTR].sum(axis=1) > 0).to_numpy()[hs]
     uncategorised = int(((test[CAT_COLS].sum(axis=1) == 0).to_numpy()[hs]).sum())
     if uncategorised:
-        print(f"PERINGATAN: {uncategorised} unggahan HS tanpa kategori apa pun")
+        print(f"WARNING: {uncategorised} HS posts have no category")
 
-    groups = {"Semua HS": np.ones(n_hs, dtype=bool),
-              "Berbasis atribut": attr_any,
-              "Hanya makian/fitnah lainnya": ~attr_any}
+    groups = {"All HS": np.ones(n_hs, dtype=bool),
+              "Attribute-based": attr_any,
+              "Other invective only": ~attr_any}
     for col in ATTR:
-        groups[f"Kategori: {ATTR_NAMES[col]}"] = (test[col] == 1).to_numpy()[hs]
+        groups[f"Category: {ATTR_NAMES[col]}"] = (test[col] == 1).to_numpy()[hs]
 
     p_hs = preds[:, hs]                                  # (seed, n_hs)
     hit = (p_hs == HS_ID).astype(float)
@@ -216,11 +216,11 @@ def recall_analysis(test, preds, probs, backbone, rng, args):
             "boot_lo": s_lo, "boot_hi": s_hi,
         })
 
-    diff = boot_recall["Berbasis atribut"] - boot_recall["Hanya makian/fitnah lainnya"]
+    diff = boot_recall["Attribute-based"] - boot_recall["Other invective only"]
     d_lo, d_hi = ci(diff)
     r = {x["group"]: x["recall_seed_mean"] for x in rec_rows}
     gap_row = {"backbone": backbone,
-               "recall_attr_minus_other": r["Berbasis atribut"] - r["Hanya makian/fitnah lainnya"],
+               "recall_attr_minus_other": r["Attribute-based"] - r["Other invective only"],
                "boot_lo": d_lo, "boot_hi": d_hi,
                "ci_excludes_zero": bool(d_lo > 0 or d_hi < 0)}
     return rec_rows, miss_rows, gap_row
@@ -239,10 +239,10 @@ def gold_variants(test):
     s3 = s1.copy(); s3[other & ~abus] = AL_ID
     all_true = np.ones(len(y), dtype=bool)
     return {
-        "S0 asli": (base, all_true),
-        "S1 lainnya&bukan-abusif dikeluarkan": (s1, keep1),
-        "S2 lainnya&bukan-abusif jadi N": (s2, all_true),
-        "S3 lainnya&bukan-abusif jadi AL": (s3, all_true),
+        "S0 original": (base, all_true),
+        "S1 other&non-abusive dropped": (s1, keep1),
+        "S2 other&non-abusive as N": (s2, all_true),
+        "S3 other&non-abusive as AL": (s3, all_true),
     }
 
 
@@ -269,7 +269,7 @@ def sensitivity(test, preds, probs, backbone, rng, args):
     boot = {v: np.concatenate(b) for v, b in boot.items()}   # (B, 3)
 
     rows = []
-    base_boot = boot["S0 asli"].mean(axis=1)
+    base_boot = boot["S0 original"].mean(axis=1)
     for v, (gold, keep) in variants.items():
         seed_f1 = np.stack([f1_from_cm(cm_single(gold, p, keep)) for p in preds])
         macro_seed = seed_f1.mean(axis=1)
@@ -285,7 +285,7 @@ def sensitivity(test, preds, probs, backbone, rng, args):
             "macro_f1_ensemble": float(ens_f1.mean()),
             "boot_lo": lo, "boot_hi": hi,
             "delta_vs_S0": float(ens_f1.mean() - f1_from_cm(
-                cm_single(variants["S0 asli"][0], ens, variants["S0 asli"][1])).mean()),
+                cm_single(variants["S0 original"][0], ens, variants["S0 original"][1])).mean()),
             "delta_lo": dlo, "delta_hi": dhi,
             "f1_N": float(ens_f1[N_ID]), "f1_AL": float(ens_f1[AL_ID]),
             "f1_HS": float(ens_f1[HS_ID]),
@@ -297,19 +297,19 @@ def crosscheck_seed_metrics(root: Path, backbone, seeds, preds, y):
     """Compare per-seed S0 macro-F1 with evaluation/e1_seed_metrics.csv."""
     path = root / "evaluation" / "e1_seed_metrics.csv"
     if not path.is_file():
-        print(f"(lewati) {path} tidak ada")
+        print(f"(skipped) {path} not found")
         return
     ref = pd.read_csv(path)
     if not {"backbone", "seed", "macro_f1"}.issubset(ref.columns):
-        print(f"(lewati) kolom {path.name}: {list(ref.columns)}")
+        print(f"(skipped) columns of {path.name}: {list(ref.columns)}")
         return
     keep = np.ones(len(y), dtype=bool)
     for s, p in zip(seeds, preds):
         mine = f1_from_cm(cm_single(y, p, keep)).mean()
         row = ref[(ref["backbone"] == backbone) & (ref["seed"] == s)]
         if len(row) != 1 or abs(float(row["macro_f1"].iloc[0]) - mine) > 1e-6:
-            raise ValueError(f"macro-F1 {backbone} seed {s} tidak cocok dengan {path.name}")
-    print(f"Cocok dengan e1_seed_metrics.csv: {backbone}")
+            raise ValueError(f"macro-F1 {backbone} seed {s} does not match {path.name}")
+    print(f"Matches e1_seed_metrics.csv: {backbone}")
 
 
 def main() -> None:
@@ -323,9 +323,9 @@ def main() -> None:
     y_str = test["label"].astype(str).to_numpy()
     hs = test["label"] == "HS"
     attr_any = test[ATTR].sum(axis=1) > 0
-    print(f"Uji: {len(test)} unggahan; HS = {int(hs.sum())}; "
-          f"berbasis atribut = {int((hs & attr_any).sum())}; "
-          f"hanya makian/fitnah = {int((hs & ~attr_any).sum())}")
+    print(f"Test: {len(test)} posts; HS = {int(hs.sum())}; "
+          f"attribute-based = {int((hs & attr_any).sum())}; "
+          f"other invective only = {int((hs & ~attr_any).sum())}")
 
     rng = np.random.default_rng(args.seed)
     rec, miss, gap, sens = [], [], [], []
@@ -346,7 +346,7 @@ def main() -> None:
         df.to_csv(out / name, index=False)
         print(f"\n== {name} ==")
         print(df.round(4).to_string(index=False))
-    print(f"\nKeluaran: {out}")
+    print(f"\nOutput: {out}")
 
 
 if __name__ == "__main__":
