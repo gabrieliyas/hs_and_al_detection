@@ -13,6 +13,9 @@ audit/*
 models/**
 !models/.gitkeep
 
+# --- Thesis documentation ---
+docs/thesis/*
+
 # --- High-volume run bundles, raw predictions and manual-review files ---
 # Retain compact configuration, aggregate tables, thesis figures, and canonical
 # decision JSONs unless they contain restricted post-level information.

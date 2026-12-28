@@ -13,7 +13,7 @@ Run from the repository root, AFTER experiment_utils.py, 1_preprocess_benchmark.
 experiment_protocol.md and pipeline.md are final (editing any of them
 invalidates the manifest):
 
-    python write_stage1_manifest.py
+    python scripts/write_stage1_manifest.py
 """
 
 from __future__ import annotations
@@ -22,9 +22,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import experiment_utils as eu
+# The script lives in scripts/, so the repository root is one level up.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
 
-PROJECT_ROOT = Path.cwd().resolve()
+import experiment_utils as eu  # noqa: E402
+
 SCRIPT_NAME = "scripts/1_preprocess_benchmark.py"  # as registered in eu.PIPELINE_SCRIPTS
 # Edit these if your Stage 1 raw input or output names differ.
 RAW_INPUT = Path("data/raw/re_dataset.csv")

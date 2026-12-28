@@ -34,6 +34,7 @@ CLASSES = ("N", "AL", "HS")  # probability column order; verified below
 CID = {name: i for i, name in enumerate(CLASSES)}
 N_ID, AL_ID, HS_ID = CID["N"], CID["AL"], CID["HS"]
 BACKBONES = ("indobertweet", "xlmr")
+EXPECTED_SEEDS = (7, 42, 99, 123, 2024)  # Experiment I protocol seeds
 ATTR = ["HS_Religion", "HS_Race", "HS_Physical", "HS_Gender"]
 ATTR_NAMES = {"HS_Religion": "religion", "HS_Race": "race",
               "HS_Physical": "physical", "HS_Gender": "gender"}
@@ -79,10 +80,11 @@ def load_test_with_categories(args: argparse.Namespace) -> pd.DataFrame:
     keys = ["key", "HS", "Abusive"]
     for df in (raw, test):
         df["key"] = df["text_raw"].astype(str).str.strip()
-    lookup = raw[keys + CAT_COLS + ["HS_Weak"]].drop_duplicates()
+    lookup = raw[keys + CAT_COLS].drop_duplicates()
     ambiguous = lookup.duplicated(subset=keys, keep=False)
-    print(f"Keys with differing category profiles (first copy used): "
-          f"{lookup.loc[ambiguous, 'key'].nunique()}")
+    ambiguous_keys = pd.MultiIndex.from_frame(lookup.loc[ambiguous, keys])
+    affected = int(pd.MultiIndex.from_frame(test[keys]).isin(ambiguous_keys).sum())
+    print(f"Test posts with differing category profiles (first copy used): {affected}")
     lookup = lookup.drop_duplicates(subset=keys, keep="first")
 
     n_before = len(test)
@@ -103,6 +105,9 @@ def load_runs(root: Path, backbone: str, y_str: np.ndarray):
     dirs = sorted((root / backbone).glob("seed_*"), key=lambda p: int(p.name.split("_")[1]))
     if not dirs:
         raise FileNotFoundError(f"No seed_* folders in {root / backbone}")
+    found = sorted(int(d.name.split("_")[1]) for d in dirs)
+    if found != sorted(EXPECTED_SEEDS):
+        raise ValueError(f"{root / backbone}: seeds {found}, expected {sorted(EXPECTED_SEEDS)}")
     seeds, preds, probs = [], [], []
     for d in dirs:
         df = pd.read_csv(d / "predictions.csv")
@@ -297,12 +302,10 @@ def crosscheck_seed_metrics(root: Path, backbone, seeds, preds, y):
     """Compare per-seed S0 macro-F1 with evaluation/e1_seed_metrics.csv."""
     path = root / "evaluation" / "e1_seed_metrics.csv"
     if not path.is_file():
-        print(f"(skipped) {path} not found")
-        return
+        raise FileNotFoundError(f"Stage 5 reference table not found: {path}")
     ref = pd.read_csv(path)
     if not {"backbone", "seed", "macro_f1"}.issubset(ref.columns):
-        print(f"(skipped) columns of {path.name}: {list(ref.columns)}")
-        return
+        raise KeyError(f"Unexpected columns in {path.name}: {list(ref.columns)}")
     keep = np.ones(len(y), dtype=bool)
     for s, p in zip(seeds, preds):
         mine = f1_from_cm(cm_single(y, p, keep)).mean()

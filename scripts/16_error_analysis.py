@@ -403,7 +403,7 @@ def _load_upstream(*, review_sample_size: int, review_seed: int, validate_only: 
         require_context=True,
         require_context_lr=True,
     )
-    max_length_context = int(sequence_doc["max_length_context"])
+    max_length_context = int(sequence_doc["sequence_length"]["max_length_context"])
 
     prob_by_context: dict[int, np.ndarray] = {}
     fingerprints_by_context: dict[str, list[str]] = {f"C{c}": [] for c in contexts}
