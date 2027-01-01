@@ -1,0 +1,4 @@
+﻿comparison_outcome,sample_cases_n,reviewed_cases_n,reviewed_pct_within_outcome,mechanism_coded_error_cases_n,unresolved_cases_n,not_yet_reviewed_n,interpretation_note
+both_wrong,63,63,100.0,63,0,0,Complete review of observed errors; unresolved cases reported separately.
+context_fixed_error,41,41,100.0,41,0,0,Complete review of observed errors; unresolved cases reported separately.
+context_introduced_error,27,27,100.0,27,0,0,Complete review of observed errors; unresolved cases reported separately.

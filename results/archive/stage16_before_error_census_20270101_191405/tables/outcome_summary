@@ -1,5 +1,0 @@
-﻿comparison_outcome,definition,count,pct_of_all_oof_cases,n_oof_cases,context_comparison_available
-both_correct,C0 and C_best both match the gold label.,769,85.44444444444444,900,True
-context_fixed_error,C0 is wrong and C_best matches the gold label.,41,4.555555555555555,900,True
-context_introduced_error,C0 matches the gold label and C_best is wrong.,27,3.0,900,True
-both_wrong,Neither condition matches the gold label.,63,7.0,900,True

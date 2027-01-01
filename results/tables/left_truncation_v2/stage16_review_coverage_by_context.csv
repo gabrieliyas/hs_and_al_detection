@@ -1,0 +1,9 @@
+﻿context_type,n_oof_cases,eligible_error_cases_n,reviewed_error_cases_n,resolved_mechanism_cases_n,unresolved_error_cases_n,review_coverage_pct
+ambiguous_reference,216,30,30,30,0,100.0
+coded_language_or_euphemism,26,1,1,1,0,100.0
+escalation,32,6,6,6,0,100.0
+explicit,470,43,43,43,0,100.0
+opinion_attack_ambiguity,90,31,31,31,0,100.0
+other_and_mixed,12,4,4,4,0,100.0
+quotation_or_counterspeech,29,10,10,10,0,100.0
+sarcasm_or_irony,25,6,6,6,0,100.0

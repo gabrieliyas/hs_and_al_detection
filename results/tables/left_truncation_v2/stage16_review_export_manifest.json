@@ -1,0 +1,15 @@
+{
+  "files_sha256": {
+    "stage16_error_mechanism_summary.csv": "096372c22086cf38bd5e59d86819f81ce48ca1ec4a26849bf3120f7324418e1b",
+    "stage16_error_mechanisms_by_outcome_context_gold.csv": "3c9a09b1967f780efcf74417ca837759ad219f2f7f5db1fb671c0519a7765ad8",
+    "stage16_representative_reviewed_cases.csv": "53185aa75bbec109d7858c24939b852ba64935f42aa602e594c6f6d0cafd3cbc",
+    "stage16_review_coverage_by_context.csv": "f402cc9f744f16a04e2847c8ffa4c01d47bfa5db813469d610bc2087be626bcb",
+    "stage16_review_coverage_summary.csv": "1319ae6fa7cf4fb8f7f398f3462c0bf4d5ffa58f2de28eceacafa781dcb0f830",
+    "stage16_unresolved_review_cases.csv": "6d422ce08761aced83164a1b57fb61ddda73c1aedb75042051775b5493df91b1"
+  },
+  "run_id": "left_truncation_v2",
+  "schema_version": "thesis-run-config-v3",
+  "source_stage16_manifest_fingerprint": "b42224cdfc609a181e53960cafcb080b7d0b952e420a38d730b1769bab4d4a3c",
+  "stage": "16-review",
+  "worksheet_sha256": "c8c357fe50d83ded5b59d25289897cc9031462b9fd912c4cb1ac7b8602b249ac"
+}

@@ -1,4 +1,0 @@
-﻿gold_label,gold_label_name,support,c0_correct_n,c0_accuracy_pct,c0_error_n,c0_error_pct,c_best_correct_n,c_best_accuracy_pct,c_best_error_n,c_best_error_pct,context_fixed_n,context_introduced_n,both_wrong_n,comparison_available
-N,Neither,300,275,91.66666666666666,25,8.333333333333332,266,88.66666666666667,34,11.333333333333332,4,13,21,True
-AL,Abusive Language,300,256,85.33333333333334,44,14.666666666666666,265,88.33333333333333,35,11.666666666666666,20,11,24,True
-HS,Hate Speech,300,265,88.33333333333333,35,11.666666666666666,279,93.0,21,7.000000000000001,17,3,18,True
