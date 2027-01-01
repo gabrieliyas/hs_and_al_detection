@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import importlib.util
+import tempfile
+import unittest
+from unittest.mock import patch
+from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
@@ -64,7 +68,7 @@ def _fake_upstream(*, c_best: int = 2) -> dict:
     }
 
 
-def test_outcome_labels_use_gold_labels_and_distinguish_error_directions():
+def _check_outcome_labels_use_gold_labels_and_distinguish_error_directions():
     gold = np.array([0, 1, 2, 1, 0])
     c0 = np.array([0, 0, 2, 1, 1])
     cb = np.array([0, 1, 2, 2, 2])
@@ -72,7 +76,7 @@ def test_outcome_labels_use_gold_labels_and_distinguish_error_directions():
     assert outcomes == ["both_correct", "context_fixed_error", "both_correct", "context_introduced_error", "both_wrong"]
 
 
-def test_same_context_outcome_does_not_claim_context_gain_or_loss():
+def _check_same_context_outcome_does_not_claim_context_gain_or_loss():
     gold = np.array([0, 1, 2])
     pred = np.array([0, 2, 2])
     assert stage16._outcome_labels(gold, pred, pred, same_condition=True) == [
@@ -80,7 +84,7 @@ def test_same_context_outcome_does_not_claim_context_gain_or_loss():
     ]
 
 
-def test_ledger_includes_gold_predictions_probabilities_and_original_text():
+def _check_ledger_includes_gold_predictions_probabilities_and_original_text():
     upstream = _fake_upstream()
     ledger = stage16._build_case_ledger(upstream)
     assert len(ledger) == len(upstream["matched"])
@@ -93,27 +97,30 @@ def test_ledger_includes_gold_predictions_probabilities_and_original_text():
     assert np.array_equal(ledger["c0_correct"].to_numpy(dtype=bool), (upstream["probabilities"][0].argmax(axis=1) == upstream["gold"]))
 
 
-def test_review_sample_is_reproducible_capped_and_covers_nonempty_outcomes():
+def _check_review_census_is_deterministic_and_excludes_controls():
     ledger = stage16._build_case_ledger(_fake_upstream())
-    a, details_a = stage16._select_review_sample(ledger, target_n=8, seed=17)
-    b, details_b = stage16._select_review_sample(ledger, target_n=8, seed=17)
-    assert len(a) == 8
+    a, details_a = stage16._select_review_sample(ledger)
+    b, details_b = stage16._select_review_sample(ledger.sample(frac=1, random_state=17))
     assert a["post_id"].tolist() == b["post_id"].tolist()
     assert details_a == details_b
-    assert set(a["comparison_outcome"]) == {"both_correct", "context_fixed_error", "context_introduced_error", "both_wrong"}
+    expected = ledger.loc[ledger["c0_error"] | ledger["c_best_error"], "post_id"]
+    assert set(a["post_id"]) == set(expected)
     assert a["post_id"].is_unique
-    assert (a["adjudication_status"] == "not_reviewed").all()
+    assert set(a["comparison_outcome"]) == {"context_fixed_error", "context_introduced_error", "both_wrong"}
+    assert a["adjudication_status"].eq("not_reviewed").all()
     assert a["primary_error_mechanism"].eq("").all()
-    capped, details = stage16._select_review_sample(ledger, target_n=999, seed=17)
-    assert len(capped) == len(ledger)
-    assert details["effective_n"] == len(ledger)
+    assert a["stratum_population_n"].equals(a["stratum_selected_n"])
+    assert details_a["eligible_error_cases_n"] == len(expected)
+    assert details_a["excluded_correct_cases_n"] == len(ledger) - len(expected)
+    coverage = stage16._review_population_coverage(ledger, a)
+    assert coverage["selected_for_review_n"].sum() == len(expected)
 
 
-def test_metric_tables_and_context_cross_tabs_include_gold_label_denominators(monkeypatch):
-    monkeypatch.setattr(stage16, "N_BOOTSTRAP", 75)
+def _check_metric_tables_and_context_cross_tabs_include_gold_label_denominators():
     upstream = _fake_upstream()
     ledger = stage16._build_case_ledger(upstream)
-    metrics = stage16._metrics_tables(ledger, upstream)
+    with patch.object(stage16, "N_BOOTSTRAP", 75):
+        metrics = stage16._metrics_tables(ledger, upstream)
     assert set(metrics["evaluation_summary"]["evaluation_model"]) == {"C0", "C_best"}
     assert set(metrics["per_class_metrics"]["class_code"]) == {"N", "AL", "HS"}
     assert len(metrics["confusion_matrix"]) == 18
@@ -127,7 +134,7 @@ def test_metric_tables_and_context_cross_tabs_include_gold_label_denominators(mo
     assert context["context_type_by_gold"]["n_examples"].sum() == len(ledger)
 
 
-def test_codebook_preserves_dataset_context_types_and_candidate_mechanisms():
+def _check_codebook_preserves_dataset_context_types_and_candidate_mechanisms():
     ledger = stage16._build_case_ledger(_fake_upstream())
     codebook = stage16._make_codebook(ledger)
     families = set(codebook["code_family"])
@@ -138,7 +145,7 @@ def test_codebook_preserves_dataset_context_types_and_candidate_mechanisms():
     assert len(codebook[codebook["code_family"] == "candidate_error_mechanism"]) == 7
 
 
-def test_c0_best_edge_case_marks_context_comparison_unavailable():
+def _check_c0_best_edge_case_marks_context_comparison_unavailable():
     upstream = _fake_upstream(c_best=0)
     ledger = stage16._build_case_ledger(upstream)
     assert ledger["comparison_available"].eq(False).all()
@@ -147,47 +154,145 @@ def test_c0_best_edge_case_marks_context_comparison_unavailable():
     assert context_tables["context_type_crosstab"]["comparison_available"].eq(False).all()
 
 
-def test_finalize_review_excludes_correct_controls_from_error_mechanism_denominator(tmp_path, monkeypatch):
-    monkeypatch.setattr(stage16, "REVIEW_DIR", tmp_path / "manual_review")
-    stage_root = tmp_path / "stage_16"
-    stage_root.mkdir()
-    monkeypatch.setattr(stage16, "STAGE_ROOT", stage_root)
-    monkeypatch.setattr(stage16, "TABLES_DIR", tmp_path / "tables")
-    monkeypatch.setattr(stage16, "_verify_stage_bundle", lambda *args, **kwargs: {"fingerprint": "fake-fp"})
-    path = tmp_path / "reviewed.csv"
-    frame = pd.DataFrame([
-        {"post_id": "control-1", "comparison_outcome": "both_correct", "context_type": "reply", "gold_label": "N",
-         "primary_error_mechanism": "NOT_APPLICABLE_NO_ERROR", "secondary_error_mechanism": "", "reviewer_confidence": "high",
-         "review_notes": "Control case", "adjudication_status": "reviewed"},
-        {"post_id": "error-1", "comparison_outcome": "context_fixed_error", "context_type": "quotation", "gold_label": "AL",
-         "primary_error_mechanism": "REFERENT_OR_TARGET_RESOLUTION", "secondary_error_mechanism": "", "reviewer_confidence": "medium",
-         "review_notes": "Parent clarifies target", "adjudication_status": "reviewed"},
-        {"post_id": "error-2", "comparison_outcome": "both_wrong", "context_type": "sarcasm", "gold_label": "HS",
-         "primary_error_mechanism": "OTHER", "secondary_error_mechanism": "", "reviewer_confidence": "low",
-         "review_notes": "Unlisted mechanism", "adjudication_status": "adjudicated"},
-        {"post_id": "error-3", "comparison_outcome": "context_introduced_error", "context_type": "reply", "gold_label": "N",
-         "primary_error_mechanism": "", "secondary_error_mechanism": "", "reviewer_confidence": "",
-         "review_notes": "", "adjudication_status": "not_reviewed"},
-    ])
-    frame.to_csv(path, index=False)
-    # The immutable template carries the same identity fields; only reviewer
-    # annotation columns differ in the edited worksheet.
-    template = frame[["post_id", "comparison_outcome", "context_type", "gold_label"]].copy()
-    template["c0_predicted_label"] = ["N", "N", "AL", "N"]
-    template["c_best_predicted_label"] = ["N", "AL", "HS", "N"]
-    template.to_csv(stage_root / "stage16_manual_review_sample_template.csv", index=False)
-    (stage_root / stage16.eu.RUN_MANIFEST_NAME).write_text('{"fingerprint":"fake-fp"}', encoding="utf-8")
-    # The worksheet may annotate values but cannot rewrite these model/data fields.
-    frame["c0_predicted_label"] = template["c0_predicted_label"]
-    frame["c_best_predicted_label"] = template["c_best_predicted_label"]
-    frame.to_csv(path, index=False)
-    summary_doc = stage16._summarize_review_annotations(path)
-    assert summary_doc["completed_reviewed_cases_n"] == 3
-    assert summary_doc["mechanism_coded_error_cases_n"] == 2
-    summary = pd.read_csv(tmp_path / "manual_review" / "stage16_error_mechanism_summary.csv")
-    assert summary["mechanism_coded_error_cases_n"].sum() == 2
-    coverage = pd.read_csv(tmp_path / "manual_review" / "stage16_review_coverage_summary.csv")
-    row = coverage.loc[coverage["comparison_outcome"] == "both_correct"].iloc[0]
-    assert row["sample_cases_n"] == 1
-    assert row["mechanism_coded_error_cases_n"] == 0
-    assert (tmp_path / "tables" / "stage16_error_mechanism_summary.csv").is_file()
+def _complete_review(template):
+    rows = template.copy()
+    rows["primary_error_mechanism"] = "REFERENT_OR_TARGET_RESOLUTION"
+    rows["reviewer_confidence"] = "high"
+    rows["review_notes"] = "Synthetic fixture: explicit evidence."
+    rows["adjudication_status"] = "reviewed"
+    return rows
+
+
+class Stage16Tests(unittest.TestCase):
+    def test_outcomes(self):
+        _check_outcome_labels_use_gold_labels_and_distinguish_error_directions()
+
+    def test_same_context(self):
+        _check_same_context_outcome_does_not_claim_context_gain_or_loss()
+
+    def test_ledger(self):
+        _check_ledger_includes_gold_predictions_probabilities_and_original_text()
+
+    def test_review_census(self):
+        _check_review_census_is_deterministic_and_excludes_controls()
+
+    def test_metrics(self):
+        _check_metric_tables_and_context_cross_tabs_include_gold_label_denominators()
+
+    def test_codebook(self):
+        _check_codebook_preserves_dataset_context_types_and_candidate_mechanisms()
+
+    def test_same_context_ledger(self):
+        _check_c0_best_edge_case_marks_context_comparison_unavailable()
+        ledger = stage16._build_case_ledger(_fake_upstream(c_best=0))
+        sample, _ = stage16._select_review_sample(ledger)
+        self.assertTrue(sample["comparison_outcome"].eq("same_condition_wrong").all())
+
+    def test_coverage_zero_errors(self):
+        upstream = _fake_upstream()
+        perfect = _soft_probs(upstream["gold"].tolist())
+        upstream["probabilities"] = {0: perfect, upstream["c_best"]: perfect}
+        ledger = stage16._build_case_ledger(upstream)
+        template, details = stage16._select_review_sample(ledger)
+        self.assertEqual(len(template), 0)
+        self.assertEqual(details["excluded_correct_cases_n"], len(ledger))
+        self.assertTrue(stage16._review_population_coverage(ledger, template)["pct_of_eligible_selected"].isna().all())
+
+    def test_invalid_outcome_rejected(self):
+        ledger = stage16._build_case_ledger(_fake_upstream())
+        ledger.loc[0, "comparison_outcome"] = "both_wrong"
+        with self.assertRaisesRegex(ValueError, "does not agree"):
+            stage16._select_review_sample(ledger)
+
+    def test_reuse_review_preserves_only_annotations_and_requires_verification(self):
+        ledger = stage16._build_case_ledger(_fake_upstream())
+        template, _ = stage16._select_review_sample(ledger)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "previous.csv"
+            old = _complete_review(template.iloc[:2])
+            controls = ledger.loc[ledger["comparison_outcome"] == "both_correct"].head(1).copy()
+            for field in stage16.REVIEW_FIELDS:
+                controls[field] = ""
+            controls["primary_error_mechanism"] = stage16.LEGACY_CONTROL_CODE
+            old = pd.concat([old, controls], ignore_index=True)
+            stage16._write_csv(path, old)
+            editable, info = stage16._reuse_review_annotations(ledger, template, path)
+            self.assertEqual(info["imported_error_annotations_n"], 2)
+            self.assertEqual(info["excluded_archived_correct_cases_n"], 1)
+            self.assertEqual(int(editable["adjudication_status"].eq("needs_human_verification").sum()), 2)
+            pd.testing.assert_frame_equal(editable[list(ledger.columns)], template[list(ledger.columns)])
+            self.assertTrue(template["primary_error_mechanism"].eq("").all())
+            old.loc[0, "target_text"] = "changed text"
+            stage16._write_csv(path, old)
+            with self.assertRaisesRegex(ValueError, "target_text"):
+                stage16._reuse_review_annotations(ledger, template, path)
+
+    def test_filename_contract(self):
+        names = stage16._canonical_table_names({name: pd.DataFrame() for name in stage16.LEGACY_TABLE_NAMES})
+        self.assertIn("stage16_context_type_by_gold_label.csv", names)
+        self.assertIn("stage16_outcome_summary.csv", names)
+        self.assertIn("stage16_evaluation_summary.csv", names)
+        self.assertTrue(set(names).issubset(stage16._expected_output_names()))
+
+    def _finalization_fixture(self, root, stack):
+        ledger = stage16._build_case_ledger(_fake_upstream())
+        sample, _ = stage16._select_review_sample(ledger)
+        bundle = root / "run"
+        stage16._write_csv(bundle / "stage16_all_oof_cases.csv", ledger)
+        stage16._write_csv(bundle / "stage16_manual_review_sample_template.csv", sample)
+        stack.enter_context(patch.object(stage16, "STAGE_ROOT", bundle))
+        stack.enter_context(patch.object(stage16, "REVIEW_DIR", root / "manual_review"))
+        stack.enter_context(patch.object(stage16, "TABLES_DIR", root / "tables"))
+        # Fixture deliberately stubs upstream manifest checks; the finalizer's
+        # case integrity, completeness and publication logic are exercised.
+        stack.enter_context(patch.object(stage16, "_verify_stage_bundle", return_value={
+            "fingerprint": "fixture", "manifest": {"config": {"review_sample": {"policy": stage16.REVIEW_POLICY}}}}))
+        return sample, root / "edited.csv"
+
+    def test_finalize_full_coverage_separates_unresolved(self):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+            sample, path = self._finalization_fixture(Path(temp), stack)
+            completed = _complete_review(sample)
+            completed.loc[0, ["primary_error_mechanism", "reviewer_confidence", "adjudication_status"]] = [stage16.UNCERTAIN_CODE, "low", "unresolved"]
+            stage16._write_csv(path, completed)
+            doc = stage16._summarize_review_annotations(path)
+            self.assertEqual(doc["completed_reviewed_cases_n"], len(sample))
+            self.assertEqual(doc["mechanism_coded_error_cases_n"], len(sample)-1)
+            self.assertEqual(doc["unresolved_error_cases_n"], 1)
+            summary = pd.read_csv(stage16.REVIEW_DIR / "stage16_error_mechanism_summary.csv")
+            self.assertEqual(summary["reviewed_error_cases_n"].sum(), len(sample))
+            self.assertEqual(summary["mechanism_coded_error_cases_n"].sum(), len(sample)-1)
+            rep = pd.read_csv(stage16.REVIEW_DIR / "stage16_representative_reviewed_cases.csv")
+            self.assertNotIn(stage16.UNCERTAIN_CODE, rep["primary_error_mechanism"].tolist())
+            with self.assertRaises(FileExistsError):
+                stage16._summarize_review_annotations(path)
+
+    def test_finalize_refuses_pending_or_modified_rows(self):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+            sample, path = self._finalization_fixture(Path(temp), stack)
+            completed = _complete_review(sample)
+            completed.loc[0, "adjudication_status"] = "needs_human_verification"
+            stage16._write_csv(path, completed)
+            with self.assertRaisesRegex(ValueError, "still need human verification"):
+                stage16._summarize_review_annotations(path)
+            completed.loc[0, "adjudication_status"] = "reviewed"
+            completed.loc[0, "gold_label"] = "HS" if completed.loc[0, "gold_label"] != "HS" else "N"
+            stage16._write_csv(path, completed)
+            with self.assertRaisesRegex(ValueError, "gold_label"):
+                stage16._summarize_review_annotations(path)
+
+    def test_finalize_rejects_wrong_uncertain_status_and_missing_case(self):
+        with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+            sample, path = self._finalization_fixture(Path(temp), stack)
+            completed = _complete_review(sample)
+            completed.loc[0, "primary_error_mechanism"] = stage16.UNCERTAIN_CODE
+            stage16._write_csv(path, completed)
+            with self.assertRaisesRegex(ValueError, "unresolved"):
+                stage16._summarize_review_annotations(path)
+            stage16._write_csv(path, completed.iloc[1:])
+            with self.assertRaisesRegex(ValueError, "post_id set"):
+                stage16._summarize_review_annotations(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

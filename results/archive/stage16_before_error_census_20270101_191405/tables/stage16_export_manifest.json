@@ -1,0 +1,13 @@
+{
+  "files_sha256": {
+    "stage16_all_oof_cases.csv": "2c9bedb0ccf911698b0194c4720787029224c833d08c897fdff2996314fed57b",
+    "stage16_codebook.csv": "b3f876cbc63d4fd23f89b7c123490be166e0cfd077c14501f93565f5c51e93b1",
+    "stage16_manual_review_sample_template.csv": "3b4f579d50173ec023233ea51f170e2a16728aef52b61f622cf960b185dc0e00",
+    "stage16_summary.json": "4ac94060c5b4879a724a2fa0cdd34ee80ac563715f529df84618362a420841c3"
+  },
+  "run_id": "left_truncation_v2",
+  "schema_version": "thesis-run-config-v3",
+  "script_name": "scripts/16_error_analysis.py",
+  "stage": 16,
+  "stage16_manifest_fingerprint": "4caa1b8b55cfa966fd95a692e38c62ce080bc57a7ec5cc1084e5c1c92a7d66d1"
+}

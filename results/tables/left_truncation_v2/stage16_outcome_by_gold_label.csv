@@ -1,0 +1,13 @@
+﻿gold_label,gold_label_name,comparison_outcome,count,pct_within_gold_label,gold_label_support
+N,Neither,both_correct,262,87.33333333333333,300
+N,Neither,context_fixed_error,4,1.3333333333333333,300
+N,Neither,context_introduced_error,13,4.333333333333333,300
+N,Neither,both_wrong,21,7.0,300
+AL,Abusive Language,both_correct,245,81.66666666666667,300
+AL,Abusive Language,context_fixed_error,20,6.666666666666667,300
+AL,Abusive Language,context_introduced_error,11,3.6666666666666665,300
+AL,Abusive Language,both_wrong,24,8.0,300
+HS,Hate Speech,both_correct,262,87.33333333333333,300
+HS,Hate Speech,context_fixed_error,17,5.666666666666667,300
+HS,Hate Speech,context_introduced_error,3,1.0,300
+HS,Hate Speech,both_wrong,18,6.0,300

@@ -1,0 +1,19 @@
+﻿evaluation_model,context_size,gold_label,gold_label_name,predicted_label,predicted_label_name,count,pct_within_gold_label,gold_label_support
+C0,0,N,Neither,N,Neither,275,91.66666666666667,300
+C0,0,N,Neither,AL,Abusive Language,14,4.666666666666667,300
+C0,0,N,Neither,HS,Hate Speech,11,3.6666666666666665,300
+C0,0,AL,Abusive Language,N,Neither,13,4.333333333333333,300
+C0,0,AL,Abusive Language,AL,Abusive Language,256,85.33333333333333,300
+C0,0,AL,Abusive Language,HS,Hate Speech,31,10.333333333333334,300
+C0,0,HS,Hate Speech,N,Neither,8,2.6666666666666665,300
+C0,0,HS,Hate Speech,AL,Abusive Language,27,9.0,300
+C0,0,HS,Hate Speech,HS,Hate Speech,265,88.33333333333333,300
+C_best,1,N,Neither,N,Neither,266,88.66666666666667,300
+C_best,1,N,Neither,AL,Abusive Language,21,7.0,300
+C_best,1,N,Neither,HS,Hate Speech,13,4.333333333333333,300
+C_best,1,AL,Abusive Language,N,Neither,15,5.0,300
+C_best,1,AL,Abusive Language,AL,Abusive Language,265,88.33333333333333,300
+C_best,1,AL,Abusive Language,HS,Hate Speech,20,6.666666666666667,300
+C_best,1,HS,Hate Speech,N,Neither,5,1.6666666666666667,300
+C_best,1,HS,Hate Speech,AL,Abusive Language,16,5.333333333333333,300
+C_best,1,HS,Hate Speech,HS,Hate Speech,279,93.0,300

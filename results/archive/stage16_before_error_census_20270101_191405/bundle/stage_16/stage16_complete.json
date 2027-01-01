@@ -1,0 +1,13 @@
+{
+  "artifact_index_sha256": "6fbd97ef20ceb97a14b1d076a8370a318461216b0a36cc3db39b988dfd49fc00",
+  "figure_count": 2,
+  "manifest_fingerprint": "4caa1b8b55cfa966fd95a692e38c62ce080bc57a7ec5cc1084e5c1c92a7d66d1",
+  "manual_review_sample_n": 90,
+  "n_oof_examples": 900,
+  "run_id": "left_truncation_v2",
+  "schema_version": "thesis-run-config-v3",
+  "script_name": "scripts/16_error_analysis.py",
+  "selected_backbone": "indobertweet",
+  "selected_c_best": 1,
+  "stage": 16
+}

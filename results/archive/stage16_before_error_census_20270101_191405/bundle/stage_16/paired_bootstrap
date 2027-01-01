@@ -1,0 +1,5 @@
+﻿comparison,metric,observed_diff,ci_lower,ci_upper,ci_level,n_bootstrap,significant,n_examples,bootstrap_seed,interpretation_note
+C_best_minus_C0,macro_f1,0.015475450371050359,-0.002141490443140695,0.03348260320492748,95.0,10000,False,900,42,Paired OOF bootstrap conditional on the selected backbone/context; it does not correct selection optimism.
+C_best_minus_C0,f1_N,-0.014968962594772872,-0.03514695502508156,0.004834415584415494,95.0,10000,False,900,42,Per-class intervals are descriptive; no multiplicity correction.
+C_best_minus_C0,f1_AL,0.022777230560332096,-0.002572475846052582,0.04947655316777947,95.0,10000,False,900,42,Per-class intervals are descriptive; no multiplicity correction.
+C_best_minus_C0,f1_HS,0.03861808314759185,0.019020261031548046,0.0593479836370153,95.0,10000,True,900,42,Per-class intervals are descriptive; no multiplicity correction.

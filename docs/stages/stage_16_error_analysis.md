@@ -1,102 +1,145 @@
-# Stage 16 — Prediction-driven OOF error analysis
+# Stage 16 — Exhaustive qualitative review of observed OOF errors
 
-## Purpose
+## Scope
 
-`scripts/16_error_analysis.py` analyses the selected backbone's Experiment II-A / ITFT out-of-fold (OOF) predictions. Its primary contrast is target-only `C0` versus the Stage-11-selected `C_best`, using the same held-out posts, folds, seeds, and selected backbone. This avoids mixing the context comparison with the separate Stage-15 ITFT-versus-direct strategy decision.
+The authoritative script is `scripts/16_error_analysis.py`. Compare the selected
+backbone's Experiment II-A / ITFT C0 and C_best predictions on the same matched
+posts, folds and seed ensemble. The full ledger is still used for all quantitative
+metrics, paired bootstrap, context cross-tabs, and figures. No training occurs.
 
-The script performs no training. It validates the upstream run artifacts, data IDs, labels, probabilities, source fingerprints, and left-truncation configuration before emitting results.
+The manual-review policy is now `all_observed_error_cases_v1`: include every
+unique case where either condition is incorrect relative to the fixed gold label.
+There is no target size, review RNG, or quota. Correct-only cases remain in the
+ledger; they are not in the error-mechanism worksheet. When C_best=0, only
+same_condition_wrong is eligible, and no context improvement/harm is implied.
+An empty error population produces an empty, valid worksheet.
 
 ## Prerequisites
 
-Run Stage 16 in the actual project repository, from the repository root, after the upstream stages have completed:
+Keep the current Stage 9/10 OOF artifacts, Stage 11 decision bundle, Stage 15
+strategy bundle, processed matched subset and shared configurations accessible.
+Keep `experiment_utils.py`, `pipeline.md` and `experiment_protocol.md` unchanged
+for this rerun, unless you deliberately plan a provenance migration.
 
-1. Revised `experiment_utils.py`, `pipeline.md`, and `experiment_protocol.md` are in place.
-2. Stage 11 created the verified backbone decision and its versioned decision bundle.
-3. Stage 15 created the verified training-strategy decision and bundle.
-4. Stage 9/10 completed the selected backbone's Experiment II-A OOF runs for `C0`–`C4`, all five folds and both seeds.
-5. `data/processed/ctx_matched_subset.csv` and its fold assignment are present and match the run manifests.
+## Clean regeneration in VS Code (PowerShell)
 
-Stage 16 checks run manifests and hashes; do not combine old, unversioned outputs with `results/runs/left_truncation_v2/` outputs. If code, protocol, utility, or data fingerprints changed after training, rerun the required upstream stages rather than bypassing provenance checks.
+First close the editable CSV. Back up/archive the old Stage 16 bundle, editable
+worksheet and Stage 16 table/figure exports without deleting other stages. The
+script refuses to overwrite existing results. If older exports used extensionless
+names, archive the corresponding verified Stage 16 exports too.
 
-## Run commands
+Example from the repository root (only move paths belonging to Stage 16; examine
+the proposed locations and existing backup before running):
 
-From the repository root:
+```powershell
+$archive = Join-Path "results/archive" ("stage16_before_error_census_" + (Get-Date -Format "yyyyMMdd_HHmmss"))
+New-Item -ItemType Directory -Path $archive -ErrorAction Stop | Out-Null
+$dirs = @{
+    bundle = "results/runs/left_truncation_v2/stage_16"
+    tables = "results/tables/left_truncation_v2"
+    figures = "results/figures/left_truncation_v2"
+    manual_review = "results/manual_review"
+}
+foreach ($key in $dirs.Keys) {
+    $dest = Join-Path $archive $key
+    New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+    if (!(Test-Path -LiteralPath $dirs[$key])) { continue }
+    if ($key -eq "bundle") {
+        Move-Item -LiteralPath $dirs[$key] -Destination (Join-Path $dest "stage_16") -ErrorAction Stop
+    } else {
+        Get-ChildItem -LiteralPath $dirs[$key] -Filter "stage16_*" -File |
+            Move-Item -Destination $dest -ErrorAction Stop
+    }
+}
+# Historical script builds some exports using bare logical names.
+# Move only those with a byte-identical counterpart in the archived Stage 16 bundle.
+$legacy = @("evaluation_summary","per_class_metrics","confusion_matrix",
+    "probability_diagnostics","paired_bootstrap","outcome_summary","outcome_by_gold_label",
+    "error_profile_by_gold_label","prediction_transitions","context_type_crosstab","context_type_by_gold")
+foreach ($name in $legacy) {
+    $src = Join-Path $dirs.tables $name
+    $original = Join-Path (Join-Path $archive "bundle/stage_16") $name
+    if ((Test-Path -LiteralPath $src -PathType Leaf) -and (Test-Path -LiteralPath $original -PathType Leaf)) {
+        if ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $original).Hash) {
+            Move-Item -LiteralPath $src -Destination (Join-Path $archive "tables") -ErrorAction Stop
+        }
+    }
+}
+$oldReview = Join-Path $archive "manual_review/stage16_manual_review_sample.csv"
+```
 
-```bash
-# Audit prerequisites and compute in-memory summaries/sample; write nothing
-python scripts/16_error_analysis.py --validate-only
+If the archived editable file is not the annotated copy, set `$oldReview` to the
+actual annotated backup. Do not use the blank immutable template as if it contained
+completed annotations. If the script reports stale Stage 16 outputs or a leftover
+`.stage16_figures_staging` directory, inspect and archive these before proceeding.
 
-# Generate the immutable Stage 16 bundle, Chapter IV tables, figures, and editable worksheet
-python scripts/16_error_analysis.py
+```powershell
+python -m unittest discover -s tests -p "test_16_error_analysis.py"
+python scripts/16_error_analysis.py --validate-only --reuse-review "$oldReview"
+python scripts/16_error_analysis.py --reuse-review "$oldReview"
+```
 
-# Set a different review-sample target; the allocation remains adaptive
-python scripts/16_error_analysis.py --target-review-sample-size 90 --review-seed 20261026
+Omit `--reuse-review` from both commands for a completely blank worksheet. This
+option only copies annotation fields from corresponding error posts, after
+checking current ledger content, old post IDs, gold labels, predictions and all
+other immutable source fields. Imported rows are marked
+`needs_human_verification`. Old controls are excluded. The archival source hash
+and imported counts are recorded in the run summary/manifest. The new immutable
+review template remains unannotated.
 
-# After completing the editable worksheet, finalize manual-review summaries
+## Review and finalization
+
+Edit only the generated `results/manual_review/stage16_manual_review_sample.csv`;
+the name is retained for compatibility even though selection is exhaustive.
+
+- Primary error mechanism: one existing candidate code, OTHER, or UNCERTAIN_NEEDS_ADJUDICATION.
+- Secondary mechanism: optional, distinct supported mechanism; leave blank for unresolved cases.
+- Confidence: high, medium or low. Record specific evidence in review_notes.
+- Use reviewed or adjudicated after actual human verification (adjudicated only
+  where adjudication occurred). For a reviewed case that is genuinely unresolved,
+  use status unresolved, primary UNCERTAIN_NEEDS_ADJUDICATION, low confidence, and
+  an explanatory note. Do not change gold labels, predictions, IDs or texts.
+- Review all selected cases before finalization, including imported AI-assisted
+  proposals. Status is a reviewer attestation, not automated proof of who reviewed.
+- Do not force a mechanism for uncertain cases. Their frequency is reported
+  separately. Representative examples omit unresolved and low-confidence cases.
+
+```powershell
 python scripts/16_error_analysis.py --finalize-review
 ```
 
-The default review size of 90 is a target, not a rigid quota. Allocation responds to the actual observed outcome and context-type strata, respects available cases, samples without replacement, and is reproducible for a fixed seed. Do not interpret proportions in the manually reviewed sample as prevalence among all 900 records.
+The command refuses partial reviews, altered case data, invalid codes and old
+sample-policy bundles. It also refuses to overwrite previously finalized outputs.
+It does not retrain or rebuild the base analysis.
 
-## Main outputs
+## Outputs and Chapter IV
 
-### Immutable Stage 16 run bundle
+Base tables/figures: `results/tables/left_truncation_v2/` and
+`results/figures/left_truncation_v2/`. The authoritative bundle and its blank
+template remain in `results/runs/left_truncation_v2/stage_16/`.
 
-`results/runs/left_truncation_v2/stage_16/`
+1. `stage16_outcome_summary.csv`: comparison of predictions on all matched posts.
+2. `stage16_context_type_crosstab.csv`: outcomes by existing context category.
+3. `stage16_codebook.csv`: existing context categories and candidate mechanisms;
+   retain the supplementary literature-supported documentation.
+4. After finalization, `stage16_error_mechanism_summary.csv`: the row count
+   `reviewed_error_cases_n` and `pct_of_all_reviewed_error_cases` include the
+   explicit unresolved category. The legacy-named mechanism-coded count and
+   percentage fields exclude unresolved cases and use the resolved denominator.
+5. `stage16_representative_reviewed_cases.csv`: candidate illustrations based on
+   human-reviewed, supported mechanisms; manually select concise anonymized examples.
 
-Includes source/provenance manifest, hashed machine-readable outputs, `stage16_summary.json`, completion marker, and artifact checksum index.
+Other useful outputs: `stage16_review_population_coverage.csv` (before review),
+`stage16_review_coverage_summary.csv`, `stage16_review_coverage_by_context.csv`,
+`stage16_error_mechanisms_by_outcome_context_gold.csv`,
+`stage16_unresolved_review_cases.csv`, `stage16_review_manifest.json`. Finalization
+exports the summary CSVs into both manual_review and the versioned tables directory.
 
-### Full machine-readable ledger
+The all-error selection describes this 900-post matched cohort. It does not support
+claiming prevalence in unseen X posts or causal attribution to internal model
+mechanisms. A prediction transition is computed relative to the fixed gold label;
+a linguistically ambiguous gold label should be documented rather than changed
+within Stage 16. Only parents included in the selected model's actual input may be
+used as evidence for a hypothesized context effect.
 
-`results/tables/left_truncation_v2/stage16_all_oof_cases.csv`
-
-Contains one row per matched post, gold label, the C0 and C_best predictions, correctness/outcome indicators, probability/confidence diagnostics, context-type metadata, parent turns, and target text. Its four core comparative outcomes are:
-
-- `both_correct`
-- `context_fixed_error` — C0 wrong, C_best correct
-- `context_introduced_error` — C0 correct, C_best wrong
-- `both_wrong`
-
-If `C_best == C0`, the script marks the comparison unavailable and uses same-condition outcomes rather than implying a context effect.
-
-### Thesis-facing context-type table
-
-`results/tables/left_truncation_v2/stage16_context_type_crosstab.csv`
-
-One row per observed `context_type`, with its denominator and share of all OOF cases, gold-label counts, C0/C_best correct/error counts and rates, and counts/within-type percentages for each outcome. `stage16_context_type_by_gold_label.csv` is a supplementary stratified table to help inspect class-composition effects.
-
-### Other quantitative outputs
-
-- `stage16_evaluation_summary.csv` — accuracy, macro precision/recall/F1 and weighted precision/recall/F1.
-- `stage16_per_class_metrics.csv` — per-class precision, recall, F1 and support.
-- `stage16_confusion_matrix.csv` — confusion counts plus percentages within gold label.
-- `stage16_probability_diagnostics.csv` — predicted confidence, gold-label probability, top-two margin and entropy.
-- `stage16_paired_bootstrap.csv` — paired OOF bootstrap intervals for C_best minus C0 macro-F1 and per-class F1. Interpret as conditional on the selected backbone/context; it does not correct selection optimism.
-- `stage16_outcome_summary.csv`, `stage16_outcome_by_gold_label.csv`, `stage16_error_profile_by_gold_label.csv`, and `stage16_prediction_transitions.csv` — error direction and gold-to-prediction transitions.
-- `stage16_codebook.csv` — context-type definitions and human-review candidate error mechanisms.
-- `stage16_manual_review_sample_template.csv` — initial review sheet template.
-
-Figures, when Matplotlib is available, are written to `results/figures/left_truncation_v2/`.
-
-## Manual qualitative review
-
-Stage 16 creates an editable copy at `results/manual_review/stage16_manual_review_sample.csv`, kept outside the immutable bundle. For each sampled case, review the gold label, C0/C_best predictions, target, context, and observed outcome; then record a primary mechanism, optional secondary mechanism, notes, and adjudication status. Candidate mechanism codes are hypotheses for human annotation, not automatically detected causes. Correctly classified controls can be coded `NOT_APPLICABLE_NO_ERROR`; they must not be counted as error mechanisms.
-
-After reviewing, use `--finalize-review`. The resulting mechanism counts describe only the reviewed sample. The 900-case ledger and full-cohort quantitative tables remain the basis for cohort-level descriptive rates. The codebook belongs in the thesis appendix; Chapter III should explain the coding and review procedure, while Chapter IV reports the observed patterns and representative reviewed cases.
-
-## Important interpretation safeguards
-
-- Gold labels are carried through the ledger and used to define correctness, per-class metrics, the confusion matrix, outcomes, and prediction transitions.
-- Primary C0-versus-C_best comparisons use the same backbone and Experiment II-A / ITFT prediction protocol. Do not substitute the final deployment models if Stage 15 selected different training strategies for the two deployment modes; that would confound context and training strategy.
-- Context-type cross-tabs are descriptive. Small categories can have unstable rates, so show counts/denominators and avoid strong claims from small cells.
-- Human-coded mechanism frequencies should not be extrapolated to all 900 records unless a separate probability-sampling design and its weighting assumptions justify it.
-- The script will refuse to overwrite an existing Stage 16 output bundle or review worksheet. Archive old outputs before rerunning.
-
-## Tests
-
-```bash
-python -m py_compile scripts/16_error_analysis.py tests/test_16_error_analysis.py
-pytest -q tests/test_16_error_analysis.py
-```
-
-The Stage 16 implementation has unit tests for label/outcome handling, metrics and context cross-tabs, adaptive sample allocation, and review finalization validation. A full end-to-end run additionally requires the actual Stage 11/15 bundles, matched subset, and manifested OOF run artifacts.
+The former --target-review-sample-size and --review-seed options no longer apply.

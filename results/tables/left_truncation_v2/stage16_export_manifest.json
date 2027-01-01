@@ -1,0 +1,25 @@
+{
+  "files_sha256": {
+    "stage16_all_oof_cases.csv": "2c9bedb0ccf911698b0194c4720787029224c833d08c897fdff2996314fed57b",
+    "stage16_codebook.csv": "73b87826351bde79d0293e0783e5d3548ac87a86c5ed42542ed662e01850c37d",
+    "stage16_confusion_matrix.csv": "5a57eedbcb2314c14ee1065f243d7ddc94836096b4f8e3d1d4e681c0301e8064",
+    "stage16_context_type_by_gold_label.csv": "6778577034203eab8140f1f4a9b3e42a1ce415ca148713d72c451b33943529ec",
+    "stage16_context_type_crosstab.csv": "52b0bc242878e5f963aeca5c24597f5cd0a73600059eb9cc6b3a5749353ac5bd",
+    "stage16_error_profile_by_gold_label.csv": "e86579957ce6780a51651a4e47bdeab34dd27bda24a19b94bde387a2be7bd97c",
+    "stage16_evaluation_summary.csv": "96283a58f8d5f5469519876f47a9f72a5cda881a0eef5894c7319785ab5addcc",
+    "stage16_manual_review_sample_template.csv": "16c8ba71e5add27d6e58efb49a9a2814207f9b6cd4bc680ac35ea160967c9d63",
+    "stage16_outcome_by_gold_label.csv": "ae43e0055bf8ca17e8fb5adfe0bb34377db05980d58e2028957a7c62e62d5066",
+    "stage16_outcome_summary.csv": "1b1a2b40711937123a96c632165f81cd807007226a240ee012c6bfe1b4dc707a",
+    "stage16_paired_bootstrap.csv": "ce7bd20e8223d1809a9a9fa3c470feaa2dbf9dc9d76180db721bce3c9a4e84c3",
+    "stage16_per_class_metrics.csv": "95e5c7dc7da8570c4d96852dd7e689a32fbf8d855f718c8385e6d048941af594",
+    "stage16_prediction_transitions.csv": "926ec9ec0a076aa1cf4b108fdfc55359aadd46b127aafb45007339abc7333041",
+    "stage16_probability_diagnostics.csv": "fb1d3835aa97ccd964fcdfaad139caacb1fb40c7b017fb597598baec360020a5",
+    "stage16_review_population_coverage.csv": "d3e5bdfb75a8da588a4c589325dbc02993062d2a0630e0a216dd14546b1fb299",
+    "stage16_summary.json": "7391925bd5e33e9bdbf16732abbf02ba8158ffdf49e39ea452464e9b15de2b99"
+  },
+  "run_id": "left_truncation_v2",
+  "schema_version": "thesis-run-config-v3",
+  "script_name": "scripts/16_error_analysis.py",
+  "stage": 16,
+  "stage16_manifest_fingerprint": "b42224cdfc609a181e53960cafcb080b7d0b952e420a38d730b1769bab4d4a3c"
+}

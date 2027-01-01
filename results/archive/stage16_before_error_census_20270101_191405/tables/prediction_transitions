@@ -1,0 +1,23 @@
+﻿gold_label,gold_label_name,c0_predicted_label,c_best_predicted_label,transition_n,pct_within_gold_label,gold_label_support,c0_correct_n,c_best_correct_n,outcome_types
+AL,Abusive Language,AL,AL,245,81.66666666666667,300,245,245,both_correct
+AL,Abusive Language,AL,HS,3,1.0,300,3,0,context_introduced_error
+AL,Abusive Language,AL,N,8,2.6666666666666665,300,8,0,context_introduced_error
+AL,Abusive Language,HS,AL,13,4.333333333333333,300,0,13,context_fixed_error
+AL,Abusive Language,HS,HS,17,5.666666666666667,300,0,0,both_wrong
+AL,Abusive Language,HS,N,1,0.3333333333333333,300,0,0,both_wrong
+AL,Abusive Language,N,AL,7,2.3333333333333335,300,0,7,context_fixed_error
+AL,Abusive Language,N,N,6,2.0,300,0,0,both_wrong
+HS,Hate Speech,AL,AL,12,4.0,300,0,0,both_wrong
+HS,Hate Speech,AL,HS,15,5.0,300,0,15,context_fixed_error
+HS,Hate Speech,HS,AL,3,1.0,300,3,0,context_introduced_error
+HS,Hate Speech,HS,HS,262,87.33333333333333,300,262,262,both_correct
+HS,Hate Speech,N,AL,1,0.3333333333333333,300,0,0,both_wrong
+HS,Hate Speech,N,HS,2,0.6666666666666666,300,0,2,context_fixed_error
+HS,Hate Speech,N,N,5,1.6666666666666667,300,0,0,both_wrong
+N,Neither,AL,AL,11,3.6666666666666665,300,0,0,both_wrong
+N,Neither,AL,N,3,1.0,300,0,3,context_fixed_error
+N,Neither,HS,HS,10,3.3333333333333335,300,0,0,both_wrong
+N,Neither,HS,N,1,0.3333333333333333,300,0,1,context_fixed_error
+N,Neither,N,AL,10,3.3333333333333335,300,10,0,context_introduced_error
+N,Neither,N,HS,3,1.0,300,3,0,context_introduced_error
+N,Neither,N,N,262,87.33333333333333,300,262,262,both_correct

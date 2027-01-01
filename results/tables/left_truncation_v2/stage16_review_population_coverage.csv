@@ -1,0 +1,9 @@
+﻿context_type,n_oof_cases,error_cases_n,correct_cases_excluded_n,context_fixed_error_n,context_introduced_error_n,both_wrong_n,same_condition_wrong_n,selected_for_review_n,pct_of_eligible_selected
+ambiguous_reference,216,30,186,11,2,17,0,30,100.0
+coded_language_or_euphemism,26,1,25,0,0,1,0,1,100.0
+escalation,32,6,26,1,2,3,0,6,100.0
+explicit,470,43,427,10,8,25,0,43,100.0
+opinion_attack_ambiguity,90,31,59,12,10,9,0,31,100.0
+other_and_mixed,12,4,8,0,1,3,0,4,100.0
+quotation_or_counterspeech,29,10,19,2,4,4,0,10,100.0
+sarcasm_or_irony,25,6,19,5,0,1,0,6,100.0

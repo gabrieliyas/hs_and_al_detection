@@ -17,11 +17,15 @@ Thesis tables/figures:
     results/tables/left_truncation_v2/stage16_*.csv
     results/figures/left_truncation_v2/stage16_*.png
 
-The default manual-review size (90) is a target, not an unconditional quota. The
-script adapts it to the available cases and uses reproducible, error-outcome-aware
-allocation across the observed (outcome x context_type) strata. Frequencies in the
-manually sampled worksheet are NOT population prevalence estimates. The full 900-row
-ledger and quantitative tables are the population-level descriptive summaries.
+The manual review is a census of unique posts with at least one incorrect
+prediction relative to the gold label. Its size is derived from the full ledger,
+never fixed in advance. Both-correct posts remain in the quantitative outputs but
+are excluded from the error-mechanism worksheet. Frequencies describe the observed
+error cases in this matched OOF cohort, not prevalence in new posts.
+
+For a clean regeneration, archive prior Stage 16 artifacts and optionally restore
+annotations from the archived worksheet with --reuse-review PATH. Imported
+annotations are proposals until human-verified; the original bundle is untouched.
 
 After filling the editable worksheet, run:
     python scripts/16_error_analysis.py --finalize-review
@@ -31,12 +35,11 @@ No model training is performed by this script.
 from __future__ import annotations
 
 import argparse
+import io
 import json
-import math
 import os
 import shutil
 import sys
-from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -65,8 +68,15 @@ SEEDS = tuple(eu.CV_SEEDS)
 N_BOOTSTRAP = 10_000
 CI_LEVEL = 95.0
 BOOTSTRAP_SEED = 42
-DEFAULT_REVIEW_SAMPLE_SIZE = 90
-DEFAULT_REVIEW_SEED = 20261026
+REVIEW_POLICY = "all_observed_error_cases_v1"
+ERROR_OUTCOMES = frozenset({"context_fixed_error", "context_introduced_error", "both_wrong", "same_condition_wrong"})
+CONTROL_OUTCOMES = frozenset({"both_correct", "same_condition_correct"})
+REVIEW_FIELDS = ("primary_error_mechanism", "secondary_error_mechanism", "reviewer_confidence",
+                 "review_notes", "adjudication_status", "reviewer_conclusion")
+STRATUM_FIELDS = ("sampling_stratum", "stratum_population_n", "stratum_selected_n")
+COMPLETED_REVIEW_STATUSES = frozenset({"reviewed", "adjudicated", "complete", "completed", "unresolved"})
+UNCERTAIN_CODE = "UNCERTAIN_NEEDS_ADJUDICATION"
+LEGACY_CONTROL_CODE = "NOT_APPLICABLE_NO_ERROR"
 
 RUN_ROOT = eu.versioned_run_root(PROJECT_ROOT)
 STAGE11_DIR = RUN_ROOT / "stage_11" / "decision"
@@ -89,7 +99,7 @@ ERROR_MECHANISMS = [
     {
         "code": "REFERENT_OR_TARGET_RESOLUTION",
         "label": "Referent or target resolution",
-        "definition": "A parent turn clarifies who or what the target refers to, who is being addressed, or which entity a potentially harmful expression targets.",
+        "definition": "A relevant parent turn clarifies (or fails to clarify) the referent, addressee or target of a potentially harmful expression.",
         "include_when": "The error plausibly depends on an implicit person, group, entity, or antecedent that becomes clear from the thread.",
         "exclude_when": "The referent is already explicit in the target and context adds no meaningful resolution.",
     },
@@ -103,14 +113,14 @@ ERROR_MECHANISMS = [
     {
         "code": "SARCASM_IRONY_OR_PRAGMATIC_REVERSAL",
         "label": "Sarcasm, irony, or pragmatic reversal",
-        "definition": "Literal wording and intended communicative force differ because of sarcasm, irony, mock praise, joking, or pragmatic reversal.",
-        "include_when": "The conversational exchange materially changes the likely interpretation of the target's tone or intent.",
-        "exclude_when": "The wording is straightforward and the error is better explained by another mechanism.",
+        "definition": "Literal wording and the apparent communicative force contrast through sarcasm, irony, mock praise or another supported pragmatic reversal; author intent is not independently established.",
+        "include_when": "A specific linguistic cue or contradiction in the conversational exchange supports a nonliteral evaluation that is material to the error.",
+        "exclude_when": "Humour, laughter, emojis or hyperbole alone do not establish sarcasm; exclude straightforward wording or a better-supported mechanism.",
     },
     {
         "code": "PERSONAL_ABUSE_VS_GROUP_DIRECTED_HATE",
         "label": "Personal abuse versus group-directed hate",
-        "definition": "The distinction between an insult or abusive attack and hate directed at a group is missed, or group identity is inferred incorrectly.",
+        "definition": "The apparent boundary between an insult or abusive attack and hate targeting a protected identity is misclassified, or the identity basis is inferred incorrectly under the original label guide.",
         "include_when": "The error concerns the boundary between AL and HS or whether a group is the target.",
         "exclude_when": "The true issue is unrelated to target group or abuse-versus-hate distinctions.",
     },
@@ -139,9 +149,10 @@ ERROR_MECHANISMS = [
 REVIEW_ONLY_CODES = [
     {"code": "OTHER", "label": "Other mechanism", "definition": "A clearly supported error mechanism not captured by the seven candidate codes."},
     {"code": "UNCERTAIN_NEEDS_ADJUDICATION", "label": "Uncertain / needs adjudication", "definition": "Available evidence does not support a reliable primary mechanism; retain notes and discuss or adjudicate."},
-    {"code": "NOT_APPLICABLE_NO_ERROR", "label": "No error / correct control", "definition": "Use for a reviewed both-correct or same-condition-correct control; do not count it as an error mechanism."},
+    {"code": "NOT_APPLICABLE_NO_ERROR", "label": "No error / correct control", "definition": "Legacy correct-control code; retained for interpreting archived worksheets only. Not permitted in the all-error review."},
 ]
-VALID_REVIEW_CODES = {item["code"] for item in ERROR_MECHANISMS + REVIEW_ONLY_CODES}
+VALID_REVIEW_CODES = {item["code"] for item in ERROR_MECHANISMS + REVIEW_ONLY_CODES} - {LEGACY_CONTROL_CODE}
+RESOLVED_REVIEW_CODES = VALID_REVIEW_CODES - {UNCERTAIN_CODE}
 
 
 # ------------------------------- IO helpers ---------------------------------
@@ -341,7 +352,7 @@ def _label_name(value: int) -> str:
 
 
 # ---------------------------- OOF data loading ------------------------------
-def _load_upstream(*, review_sample_size: int, review_seed: int, validate_only: bool = False) -> dict[str, Any]:
+def _load_upstream(*, validate_only: bool = False) -> dict[str, Any]:
     for path in (MATCHED_PATH, BACKBONE_DECISION_PATH, STRATEGY_DECISION_PATH):
         if not path.is_file():
             raise FileNotFoundError(f"Stage 16 requires upstream artifact: {path}")
@@ -462,7 +473,6 @@ def _load_upstream(*, review_sample_size: int, review_seed: int, validate_only: 
         "stage11_fingerprint": stage11["fingerprint"],
         "stage15_fingerprint": strategy_decision["provenance"]["stage15_manifest_fingerprint"],
         "strategy_decision": strategy_decision, "grid_fingerprints": fingerprints_by_context,
-        "review_sample_size": review_sample_size, "review_seed": review_seed,
         "validate_only": validate_only,
     }
 
@@ -714,99 +724,151 @@ def _context_type_tables(ledger: pd.DataFrame, upstream: Mapping[str, Any]) -> d
     return {"context_type_crosstab": pd.DataFrame(rows), "context_type_by_gold": pd.DataFrame(detailed_rows)}
 
 
-# ------------------------- reproducible review sample -----------------------
-def _allocate_capped(total: int, counts: Mapping[Any, int], *, minimum_one: bool, sqrt_weight: bool = True) -> dict[Any, int]:
-    """Integer allocation with capacity caps and deterministic largest remainders."""
-    keys = [k for k, n in counts.items() if int(n) > 0]
-    result = {k: 0 for k in counts}
-    if total <= 0 or not keys:
-        return result
-    total = min(int(total), sum(int(counts[k]) for k in keys))
-    if minimum_one and total >= len(keys):
-        for key in keys:
-            result[key] = 1
-        total -= len(keys)
-    while total > 0:
-        active = [key for key in keys if result[key] < int(counts[key])]
-        if not active:
-            break
-        weights = {key: (math.sqrt(int(counts[key])) if sqrt_weight else float(counts[key])) for key in active}
-        weight_sum = sum(weights.values())
-        raw = {key: total * weights[key] / weight_sum for key in active}
-        floors = {key: min(int(counts[key]) - result[key], int(math.floor(raw[key]))) for key in active}
-        used = sum(floors.values())
-        for key, amount in floors.items():
-            result[key] += amount
-        total -= used
-        if total <= 0:
-            break
-        ranked = sorted(active, key=lambda key: (raw[key] - math.floor(raw[key]), weights[key], str(key)), reverse=True)
-        progressed = False
-        for key in ranked:
-            if total <= 0:
-                break
-            if result[key] < int(counts[key]):
-                result[key] += 1
-                total -= 1
-                progressed = True
-        if not progressed:
-            break
-    return result
-
-
-def _select_review_sample(ledger: pd.DataFrame, target_n: int, seed: int) -> tuple[pd.DataFrame, dict[str, Any]]:
-    if target_n < 1:
-        raise ValueError("--target-review-sample-size must be >= 1")
-    effective_target = min(int(target_n), len(ledger))
-    rng = np.random.default_rng(int(seed))
-    outcome_counts = ledger["comparison_outcome"].value_counts().to_dict()
-    outcome_alloc = _allocate_capped(effective_target, outcome_counts, minimum_one=True, sqrt_weight=True)
-    chosen_parts: list[pd.DataFrame] = []
-    stratum_allocations: dict[str, int] = {}
-    for outcome in sorted(outcome_alloc, key=str):
-        quota = int(outcome_alloc[outcome])
-        if quota <= 0:
-            continue
-        outcome_frame = ledger[ledger["comparison_outcome"] == outcome]
-        context_counts = outcome_frame["context_type"].value_counts().to_dict()
-        type_alloc = _allocate_capped(quota, context_counts, minimum_one=True, sqrt_weight=True)
-        for context_type in sorted(type_alloc, key=str):
-            n_take = int(type_alloc[context_type])
-            if n_take <= 0:
-                continue
-            cell = outcome_frame[outcome_frame["context_type"] == context_type]
-            selected_indices = rng.choice(cell.index.to_numpy(), size=n_take, replace=False)
-            sampled = ledger.loc[selected_indices].copy()
-            sampled["sampling_stratum"] = f"{outcome} | {context_type}"
-            sampled["stratum_population_n"] = int(len(cell))
-            sampled["stratum_selected_n"] = int(n_take)
-            stratum_allocations[f"{outcome} | {context_type}"] = int(n_take)
-            chosen_parts.append(sampled)
-    if not chosen_parts:
-        return pd.DataFrame(columns=list(ledger.columns) + ["sampling_stratum", "stratum_population_n", "stratum_selected_n"]), {
-            "requested_n": int(target_n), "effective_n": 0, "seed": int(seed), "outcome_allocation": outcome_alloc,
-            "stratum_allocation": stratum_allocations, "method": "two-stage square-root allocation by outcome then context_type; minimum one per nonempty group when quota permits",
-        }
-    sample = pd.concat(chosen_parts, ignore_index=True)
-    if sample["post_id"].astype(str).duplicated().any():
-        raise AssertionError("Manual review sampling selected a duplicate post_id")
+# ------------------------- exhaustive error review --------------------------
+def _select_review_sample(ledger: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Select every distinct OOF case with at least one incorrect prediction."""
+    needed = {"post_id", "comparison_outcome", "context_type", "gold_label",
+              "c0_predicted_label", "c_best_predicted_label"}
+    missing = needed - set(ledger.columns)
+    if missing:
+        raise ValueError(f"Ledger lacks required review fields: {sorted(missing)}")
+    ids = ledger["post_id"].astype(str)
+    if ledger["post_id"].isna().any() or ids.str.strip().eq("").any() or ids.duplicated().any():
+        raise ValueError("Ledger post_id values must be nonempty and unique")
+    outcomes = ledger["comparison_outcome"].astype(str)
+    unknown = set(outcomes) - ERROR_OUTCOMES - CONTROL_OUTCOMES
+    if unknown:
+        raise ValueError(f"Unexpected comparison_outcome values: {sorted(unknown)}")
+    error_mask = outcomes.isin(ERROR_OUTCOMES)
+    label_fields = ledger[["gold_label", "c0_predicted_label", "c_best_predicted_label"]]
+    if not label_fields.isin(LABEL_CODES).all().all():
+        raise ValueError("Ledger contains an invalid gold or prediction label")
+    c0_wrong = ledger["c0_predicted_label"].ne(ledger["gold_label"])
+    cb_wrong = ledger["c_best_predicted_label"].ne(ledger["gold_label"])
+    # Verify every outcome against the gold labels, including the C_best=C0 edge case.
+    same = outcomes.isin({"same_condition_correct", "same_condition_wrong"})
+    if same.any() and (not same.all() or not ledger["c0_predicted_label"].equals(ledger["c_best_predicted_label"])):
+        raise ValueError("Inconsistent same-condition ledger")
+    expected = _outcome_labels(
+        ledger["gold_label"].map(eu.LABEL2ID).to_numpy(),
+        ledger["c0_predicted_label"].map(eu.LABEL2ID).to_numpy(),
+        ledger["c_best_predicted_label"].map(eu.LABEL2ID).to_numpy(), bool(same.any())
+    )
+    if list(outcomes) != expected or not error_mask.equals(c0_wrong | cb_wrong):
+        raise ValueError("Ledger outcome does not agree with predictions and gold labels")
+    sample = ledger.loc[error_mask].copy()
+    sample["sampling_stratum"] = sample["comparison_outcome"].astype(str) + " | " + sample["context_type"].astype(str)
+    counts = sample["sampling_stratum"].value_counts().sort_index()
+    sample["stratum_population_n"] = sample["sampling_stratum"].map(counts).astype(int)
+    sample["stratum_selected_n"] = sample["stratum_population_n"]
     sample = sample.sort_values(["comparison_outcome", "context_type", "post_id"], kind="mergesort").reset_index(drop=True)
-    # Human completion columns are intentionally blank; do not infer the mechanism.
-    sample["primary_error_mechanism"] = ""
-    sample["secondary_error_mechanism"] = ""
-    sample["reviewer_confidence"] = ""
-    sample["review_notes"] = ""
-    sample["adjudication_status"] = "not_reviewed"
-    sample["reviewer_conclusion"] = ""
+    for column in REVIEW_FIELDS:
+        sample[column] = "not_reviewed" if column == "adjudication_status" else ""
     details = {
-        "requested_n": int(target_n), "effective_n": int(len(sample)), "population_n": int(len(ledger)), "seed": int(seed),
-        "method": "two-stage square-root allocation by prediction outcome then context_type; at least one per nonempty group when quota permits; samples without replacement within strata",
-        "outcome_population_counts": {str(k): int(v) for k, v in outcome_counts.items()},
-        "outcome_sample_allocation": {str(k): int(v) for k, v in outcome_alloc.items()},
-        "outcome_x_context_type_sample_allocation": stratum_allocations,
-        "prevalence_warning": "The manually selected sample is stratified for error-mechanism coverage and is not a simple random sample; do not interpret its proportions as population prevalence.",
+        "policy": REVIEW_POLICY,
+        "method": "Census of all distinct OOF posts with at least one incorrect prediction; no random sampling or quota.",
+        "population_n": int(len(ledger)),
+        "eligible_error_cases_n": int(error_mask.sum()),
+        "excluded_correct_cases_n": int((~error_mask).sum()),
+        "effective_n": int(len(sample)),
+        "outcome_population_counts": {str(k): int(v) for k, v in outcomes.value_counts().items()},
+        "outcome_sample_allocation": {str(k): int(v) for k, v in sample["comparison_outcome"].value_counts().items()},
+        "outcome_x_context_type_sample_allocation": {str(k): int(v) for k, v in counts.items()},
+        "interpretation_warning": "Review describes observed errors in this matched OOF cohort only; not prevalence in new posts or causal explanations of model internals.",
     }
     return sample, details
+
+
+def _csv_strings(frame: pd.DataFrame) -> pd.DataFrame:
+    """Use the same CSV representation as the editable and immutable worksheets."""
+    return pd.read_csv(io.StringIO(frame.to_csv(index=False)), dtype=str, keep_default_na=False)
+
+
+def _read_review_csv(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+
+
+def _keyed_review(frame: pd.DataFrame, name: str) -> pd.DataFrame:
+    if "post_id" not in frame or frame["post_id"].str.strip().eq("").any() or frame["post_id"].duplicated().any():
+        raise ValueError(f"{name} must contain unique, nonempty post_id values")
+    return frame.set_index("post_id", drop=False)
+
+
+def _assert_unchanged_fields(expected: pd.DataFrame, actual: pd.DataFrame, fields: Sequence[str]) -> None:
+    """Compare case identities and fields, allowing only round-off in numeric diagnostics."""
+    missing = set(fields) - set(actual.columns)
+    if missing:
+        raise ValueError(f"Review worksheet lacks immutable field(s): {sorted(missing)}")
+    for field in fields:
+        a, b = expected.loc[actual.index, field], actual[field]
+        # CSV serialization of prediction probabilities may differ at the last
+        # floating-point digit after a spreadsheet round-trip; not text or IDs.
+        numeric_diagnostic = any(field.startswith(prefix) and
+            field[len(prefix):] in {"prob_N", "prob_AL", "prob_HS", "confidence", "gold_probability", "top2_margin", "entropy"}
+            for prefix in ("c0_", "c_best_"))
+        equal = a.eq(b)
+        if numeric_diagnostic and not equal.all():
+            x, y = pd.to_numeric(a, errors="coerce"), pd.to_numeric(b, errors="coerce")
+            equal = equal | (x.notna() & y.notna() & np.isclose(x, y, rtol=1e-12, atol=1e-14))
+        if not equal.all():
+            ids = equal.index[~equal].tolist()[:10]
+            raise ValueError(f"Immutable field {field!r} differs for post_id(s): {ids}")
+
+
+def _reuse_review_annotations(ledger: pd.DataFrame, template: pd.DataFrame, path: Path) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Import annotation fields only; preserve current case data and require human verification."""
+    source_sha = _sha(path)
+    old = _keyed_review(_read_review_csv(path), "Archived review")
+    if _sha(path) != source_sha:
+        raise RuntimeError("Archived review changed while being read")
+    current = _keyed_review(_csv_strings(ledger), "Current ledger")
+    if not set(old.index).issubset(current.index):
+        raise ValueError("Archived review contains post_ids outside the new ledger")
+    missing = set(REVIEW_FIELDS) - set(old.columns)
+    if missing:
+        raise ValueError(f"Archived review lacks annotation fields: {sorted(missing)}")
+    _assert_unchanged_fields(current, old, list(current.columns))
+    editable = template.copy()
+    imported = 0
+    for i, post_id in editable["post_id"].astype(str).items():
+        if post_id not in old.index:
+            continue
+        row = old.loc[post_id]
+        primary, secondary = row["primary_error_mechanism"].strip(), row["secondary_error_mechanism"].strip()
+        if primary and primary not in VALID_REVIEW_CODES:
+            raise ValueError(f"Invalid archived primary error code for {post_id}: {primary}")
+        if secondary and secondary not in RESOLVED_REVIEW_CODES:
+            raise ValueError(f"Invalid archived secondary error code for {post_id}: {secondary}")
+        for field in REVIEW_FIELDS:
+            if field != "adjudication_status":
+                editable.at[i, field] = row[field]
+        has_annotation = any(row[field].strip() for field in REVIEW_FIELDS if field != "adjudication_status")
+        if has_annotation:
+            # The archive may contain AI proposals or earlier human notes.
+            # No imported status is treated as independent human verification.
+            editable.at[i, "adjudication_status"] = "needs_human_verification"
+            imported += 1
+    return editable, {"source_filename": path.name, "source_sha256": source_sha,
+                      "archived_rows_n": len(old), "imported_error_annotations_n": imported,
+                      "excluded_archived_correct_cases_n": int(old["comparison_outcome"].isin(CONTROL_OUTCOMES).sum()),
+                      "policy": "Copy annotation fields only; require human verification of imported proposals."}
+
+
+def _review_population_coverage(ledger: pd.DataFrame, sample: pd.DataFrame) -> pd.DataFrame:
+    """Report eligible and selected counts per original context type, including zero-error categories."""
+    rows = []
+    for context, cohort in ledger.groupby("context_type", dropna=False, sort=True):
+        selected = sample[sample["context_type"] == context]
+        eligible = int(cohort["comparison_outcome"].isin(ERROR_OUTCOMES).sum())
+        rows.append({"context_type": context, "n_oof_cases": len(cohort),
+                     "error_cases_n": eligible, "correct_cases_excluded_n": len(cohort)-eligible,
+                     "context_fixed_error_n": int((cohort["comparison_outcome"] == "context_fixed_error").sum()),
+                     "context_introduced_error_n": int((cohort["comparison_outcome"] == "context_introduced_error").sum()),
+                     "both_wrong_n": int((cohort["comparison_outcome"] == "both_wrong").sum()),
+                     "same_condition_wrong_n": int((cohort["comparison_outcome"] == "same_condition_wrong").sum()),
+                     "selected_for_review_n": len(selected),
+                     "pct_of_eligible_selected": 100.0*len(selected)/eligible if eligible else np.nan})
+    return pd.DataFrame(rows)
 
 
 def _make_codebook(ledger: pd.DataFrame) -> pd.DataFrame:
@@ -820,10 +882,10 @@ def _make_codebook(ledger: pd.DataFrame) -> pd.DataFrame:
                      "annotation_status": "pre-existing dataset annotation; not reviewer-inferred"})
     for item in ERROR_MECHANISMS:
         rows.append({"code_family": "candidate_error_mechanism", **item,
-                     "annotation_status": "human reviewer assigns only when supported by the target and available parent turns"})
+                     "annotation_status": "human reviewer assigns only when supported by the text; distinguish parent turns available to C_best from older turns available only to the reviewer"})
     for item in REVIEW_ONLY_CODES:
         rows.append({"code_family": "review_status", **item, "include_when": "Use when the stated condition applies.", "exclude_when": "Use a specific mechanism when the evidence supports it.",
-                     "annotation_status": "reviewer-selected fallback"})
+                     "annotation_status": "legacy only; excluded from error census" if item["code"] == LEGACY_CONTROL_CODE else "reviewer-selected fallback"})
     return pd.DataFrame(rows)
 
 
@@ -847,11 +909,11 @@ def _make_readme(upstream: Mapping[str, Any], sample_details: Mapping[str, Any])
             "same_condition_wrong": "C_best resolved to C0, and the shared prediction is wrong.",
             "note": "No distinct context-versus-target-only comparison is available when C_best=0."},
         "manual_review_sampling": dict(sample_details),
-        "manual_review_warning": "The manual review sample is outcome/context-stratified, drawn from the full 900 OOF cases. It supports qualitative mechanism analysis; it does not estimate population prevalence.",
+        "manual_review_warning": "The worksheet includes every observed error relative to the gold labels, and no correct-only controls. Mechanism frequencies describe this cohort only, not unseen posts.",
         "context_type_cross_tab_denominators": "Primary context-type table reports outcome percentages within each context_type; supplementary context_type x gold_label table reports percentages within each context_type/gold-label cell. Every percentage field names its denominator.",
         "source_provenance": {"stage11_manifest_fingerprint": upstream["stage11_fingerprint"], "stage15_manifest_fingerprint": upstream["stage15_fingerprint"],
                               "grid_run_fingerprints_by_context": upstream["grid_fingerprints"]},
-        "human_review_codes": [item["code"] for item in ERROR_MECHANISMS] + [item["code"] for item in REVIEW_ONLY_CODES],
+        "human_review_codes": sorted(VALID_REVIEW_CODES),
         "limitation": "C0/C_best are selected using the same OOF results used for this analysis. The paired bootstrap describes conditional OOF uncertainty; it does not remove selection optimism. Qualitative mechanism labels require human review.",
     }
 
@@ -869,12 +931,22 @@ def _create_figures(ledger: pd.DataFrame, out_dir: Path, *, same_condition: bool
     outcome_order = ["both_correct", "context_fixed_error", "context_introduced_error", "both_wrong"] if not same_condition else ["same_condition_correct", "same_condition_wrong"]
     counts = ledger["comparison_outcome"].value_counts().reindex(outcome_order, fill_value=0)
     fig, ax = plt.subplots(figsize=(9, 5))
-    bars = ax.bar([x.replace("_", "\n") for x in counts.index], counts.values)
-    ax.set_ylabel("OOF cases")
-    ax.set_title("Seed-ensembled OOF outcome distribution")
+    outcome_labels = {"both_correct": "Kedua model\nbenar",
+        "context_fixed_error": "Konteks\nmembantu", "context_introduced_error": "Konteks\nmerugikan",
+        "both_wrong": "Kedua model\nsalah", "same_condition_correct": "Prediksi benar",
+        "same_condition_wrong": "Prediksi salah"}
+    outcome_colors = {"both_correct": "#64748b", "context_fixed_error": "#15803d",
+                      "context_introduced_error": "#b91c1c", "both_wrong": "#d97706",
+                      "same_condition_correct": "#64748b", "same_condition_wrong": "#d97706"}
+    bars = ax.bar([outcome_labels[x] for x in counts.index], counts.values,
+                  color=[outcome_colors[x] for x in counts.index])
+    ax.set_ylabel("Jumlah pos OOF")
+    ax.set_title(f"Distribusi hasil prediksi C0 dan C{int(ledger['c_best'].iloc[0])}" if not same_condition else "Distribusi hasil prediksi C0")
+    ax.set_ylim(0, max(1, int(counts.max())) * 1.17)
     ax.grid(axis="y", alpha=0.25)
     for bar, count in zip(bars, counts.values):
-        ax.text(bar.get_x() + bar.get_width()/2, bar.get_height(), f"{int(count)}\n({100*count/len(ledger):.1f}%)", ha="center", va="bottom", fontsize=9)
+        pct = f"{100*count/len(ledger):.1f}".replace(".", ",")
+        ax.text(bar.get_x() + bar.get_width()/2, bar.get_height(), f"{int(count)}\n({pct}%)", ha="center", va="bottom", fontsize=9)
     fig.tight_layout()
     filename = "stage16_outcome_distribution.png"
     fig.savefig(out_dir / filename, dpi=180)
@@ -891,8 +963,8 @@ def _create_figures(ledger: pd.DataFrame, out_dir: Path, *, same_condition: bool
     ax.barh(yloc + 0.18, context_summary["c_best_accuracy"]*100, height=0.34, label=f"C{int(ledger['c_best'].iloc[0])}")
     ax.set_yticks(yloc, labels)
     ax.set_xlim(0, 100)
-    ax.set_xlabel("Accuracy within context type (%)")
-    ax.set_title("OOF accuracy by annotated context type")
+    ax.set_xlabel("Akurasi dalam jenis konteks (%)")
+    ax.set_title("Akurasi OOF berdasarkan jenis konteks")
     ax.legend()
     ax.grid(axis="x", alpha=0.25)
     fig.tight_layout()
@@ -903,6 +975,18 @@ def _create_figures(ledger: pd.DataFrame, out_dir: Path, *, same_condition: bool
     return files
 
 
+LEGACY_TABLE_NAMES = (
+    "evaluation_summary", "per_class_metrics", "confusion_matrix", "probability_diagnostics",
+    "paired_bootstrap", "outcome_summary", "outcome_by_gold_label", "error_profile_by_gold_label",
+    "prediction_transitions", "context_type_crosstab", "context_type_by_gold",
+)
+
+
+def _canonical_table_names(tables: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    return {f"stage16_{'context_type_by_gold_label' if key == 'context_type_by_gold' else key}.csv": frame
+            for key, frame in tables.items()}
+
+
 def _expected_output_names() -> tuple[str, ...]:
     return (
         "stage16_all_oof_cases.csv", "stage16_evaluation_summary.csv", "stage16_per_class_metrics.csv",
@@ -910,6 +994,7 @@ def _expected_output_names() -> tuple[str, ...]:
         "stage16_outcome_summary.csv", "stage16_outcome_by_gold_label.csv", "stage16_error_profile_by_gold_label.csv",
         "stage16_prediction_transitions.csv", "stage16_context_type_crosstab.csv", "stage16_context_type_by_gold_label.csv",
         "stage16_manual_review_sample_template.csv", "stage16_codebook.csv", "stage16_summary.json",
+        "stage16_review_population_coverage.csv",
     )
 
 
@@ -920,17 +1005,19 @@ def _make_stage_manifest(upstream: Mapping[str, Any], outputs: Mapping[str, pd.D
         "selected_backbone": upstream["backbone"], "selected_c_best": int(upstream["c_best"]),
         "comparison": "Experiment II-A ITFT C0 versus C_best; one common backbone and paired OOF posts",
         "primary_metric": "macro_f1", "paired_bootstrap": {"n_bootstrap": N_BOOTSTRAP, "ci_level": CI_LEVEL, "random_state": BOOTSTRAP_SEED},
-        "review_sample": {"target_n": int(upstream["review_sample_size"]), "seed": int(upstream["review_seed"]), "allocation": sample_details},
+        "review_sample": dict(sample_details),
         "output_csvs": sorted(outputs), "figure_files": list(figures),
     }
     metadata = {
-        "purpose": "Stage 16 gold-label-aware OOF error analysis and reproducible qualitative review sampling",
+        "purpose": "Stage 16 gold-label-aware OOF error analysis and exhaustive error-case review",
         "stage11_manifest_fingerprint": upstream["stage11_fingerprint"],
         "stage15_manifest_fingerprint": upstream["stage15_fingerprint"],
         "n_oof_examples": EXPECTED_ROWS,
         "primary_comparison": "same selected backbone, Experiment II-A ITFT, C0 versus C_best",
         "source_grid_manifest_fingerprints_by_context": upstream["grid_fingerprints"],
         "manual_review_sample_is_prevalence_sample": False,
+        "manual_review_policy": REVIEW_POLICY,
+        "manual_review_error_census_n": int(sample_details["eligible_error_cases_n"]),
     }
     return eu.make_run_manifest(stage=STAGE, script_name=SCRIPT_NAME, config=config,
                                 input_paths=upstream["input_paths"], metadata=metadata, project_root=PROJECT_ROOT)
@@ -938,6 +1025,7 @@ def _make_stage_manifest(upstream: Mapping[str, Any], outputs: Mapping[str, pd.D
 
 def _publish(upstream: Mapping[str, Any], tables: Mapping[str, pd.DataFrame], sample: pd.DataFrame,
              sample_details: Mapping[str, Any], summary: Mapping[str, Any], figures: Sequence[str],
+             editable_review: pd.DataFrame,
              figure_source_dir: Path, manifest: Mapping[str, Any]) -> None:
     # Never overwrite a prior Stage 16 bundle/export/worksheet. Archive old
     # results first so run lineage is unambiguous.
@@ -945,8 +1033,11 @@ def _publish(upstream: Mapping[str, Any], tables: Mapping[str, pd.DataFrame], sa
         raise FileExistsError(f"Stage 16 bundle already exists: {STAGE_ROOT}. Archive it before creating a fresh run.")
     if REVIEW_WORKSHEET_PATH.exists():
         raise FileExistsError(f"Editable human-review worksheet already exists: {REVIEW_WORKSHEET_PATH}. Archive it before publishing a new sample.")
-    preexisting_stage16_tables = [TABLES_DIR / name for name in (*tables.keys(), "stage16_summary.json", "stage16_export_manifest.json") if (TABLES_DIR / name).exists()]
-    preexisting_stage16_figures = [FIGURES_DIR / name for name in figures if (FIGURES_DIR / name).exists()]
+    preexisting_stage16_tables = list(TABLES_DIR.glob("stage16_*")) + [TABLES_DIR / name for name in LEGACY_TABLE_NAMES if (TABLES_DIR / name).exists()]
+    preexisting_stage16_figures = list(FIGURES_DIR.glob("stage16_*"))
+    preexisting_review_outputs = list(REVIEW_DIR.glob("stage16_*"))
+    if preexisting_review_outputs:
+        raise FileExistsError("Archive earlier Stage 16 manual-review artifacts: " + ", ".join(map(str, preexisting_review_outputs)))
     if preexisting_stage16_tables or preexisting_stage16_figures:
         raise FileExistsError("Stage 16 export filenames already exist; archive these files before publishing: " + ", ".join(map(str, preexisting_stage16_tables + preexisting_stage16_figures)))
 
@@ -964,7 +1055,6 @@ def _publish(upstream: Mapping[str, Any], tables: Mapping[str, pd.DataFrame], sa
 
     # Immutable template is part of the provenance bundle. An editable copy is
     # exported to a separate directory so reviewer edits do not alter the bundle.
-    _write_csv(STAGE_ROOT / "stage16_manual_review_sample_template.csv", sample)
     codebook_path = STAGE_ROOT / "stage16_codebook.csv"
     if not codebook_path.is_file():
         raise AssertionError("Codebook is missing from the output table mapping")
@@ -994,7 +1084,7 @@ def _publish(upstream: Mapping[str, Any], tables: Mapping[str, pd.DataFrame], sa
     for name in figures:
         shutil.copy2(STAGE_ROOT / "figures" / name, FIGURES_DIR / name)
     REVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(STAGE_ROOT / "stage16_manual_review_sample_template.csv", REVIEW_WORKSHEET_PATH)
+    _write_csv(REVIEW_WORKSHEET_PATH, editable_review)
     _write_json(TABLES_DIR / "stage16_export_manifest.json", {
         "schema_version": eu.CONFIG_SCHEMA_VERSION, "run_id": eu.RUN_ID, "stage": STAGE,
         "script_name": SCRIPT_NAME, "stage16_manifest_fingerprint": manifest["fingerprint"],
@@ -1005,149 +1095,151 @@ def _publish(upstream: Mapping[str, Any], tables: Mapping[str, pd.DataFrame], sa
 def _summarize_review_annotations(path: Path, *, project_root: Path = PROJECT_ROOT) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"Completed manual-review worksheet not found: {path}")
-    # The base Stage 16 bundle is immutable. Reviewer input is a separate copy;
-    # verify the original bundle and ensure reviewed rows/labels/outcomes are
-    # exactly those selected by the recorded, deterministic sampling procedure.
-    _verify_stage_bundle(STAGE_ROOT, stage=STAGE, script_name=SCRIPT_NAME, marker_name="stage16_complete.json")
-    template_path = STAGE_ROOT / "stage16_manual_review_sample_template.csv"
-    if not template_path.is_file():
-        raise FileNotFoundError(f"Immutable Stage 16 review-sample template is missing: {template_path}")
-    template = pd.read_csv(template_path, keep_default_na=False)
-    review = pd.read_csv(path, keep_default_na=False)
-    if set(review["post_id"].astype(str)) != set(template["post_id"].astype(str)) or len(review) != len(template):
-        raise ValueError("Review worksheet post_id set differs from the immutable Stage 16 sample template; do not add or remove cases.")
-    immutable_fields = ["post_id", "gold_label", "comparison_outcome", "context_type", "c0_predicted_label", "c_best_predicted_label"]
-    template_by_id = template.set_index(template["post_id"].astype(str))
-    review_by_id = review.set_index(review["post_id"].astype(str))
-    for field in immutable_fields:
-        if field in template_by_id.columns and field in review_by_id.columns:
-            left = template_by_id[field].astype(str).sort_index()
-            right = review_by_id[field].astype(str).sort_index()
-            if not left.equals(right):
-                raise ValueError(f"Review worksheet changed the immutable {field} values; restore them from the original sample template.")
-    required = {"post_id", "comparison_outcome", "context_type", "gold_label", "primary_error_mechanism",
-                "secondary_error_mechanism", "reviewer_confidence", "review_notes", "adjudication_status"}
-    missing = required - set(review.columns)
-    if missing:
-        raise KeyError(f"Review worksheet lacks columns required for finalization: {sorted(missing)}")
-    if review["post_id"].astype(str).duplicated().any():
-        raise ValueError("Manual-review worksheet contains duplicate post_id values")
-    primary = review["primary_error_mechanism"].astype(str).str.strip()
-    secondary = review["secondary_error_mechanism"].astype(str).str.strip()
-    status = review["adjudication_status"].astype(str).str.strip().str.casefold()
-    reviewed_status = status.isin({"reviewed", "adjudicated", "complete", "completed"})
-    has_mechanism = primary.ne("")
-    invalid_codes = sorted(set(primary[has_mechanism]) - VALID_REVIEW_CODES)
-    if invalid_codes:
-        raise ValueError(f"Unknown primary_error_mechanism code(s): {invalid_codes}. See stage16_codebook.csv.")
-    invalid_secondary = sorted(set(secondary[secondary.ne("")]) - VALID_REVIEW_CODES)
-    if invalid_secondary:
-        raise ValueError(f"Unknown secondary_error_mechanism code(s): {invalid_secondary}. See stage16_codebook.csv.")
-    if not reviewed_status.any():
-        raise ValueError("No completed annotations detected. Set adjudication_status to 'reviewed' for reviewed rows.")
-
-    error_outcomes = {"context_fixed_error", "context_introduced_error", "both_wrong", "same_condition_wrong"}
-    control_outcomes = {"both_correct", "same_condition_correct"}
-    is_error = review["comparison_outcome"].astype(str).isin(error_outcomes)
-    is_control = review["comparison_outcome"].astype(str).isin(control_outcomes)
-    incomplete_error = reviewed_status & is_error & ~has_mechanism
-    if incomplete_error.any():
-        ids = review.loc[incomplete_error, "post_id"].astype(str).tolist()[:10]
-        raise ValueError(f"Reviewed error cases require a primary mechanism code; missing for post_id(s): {ids}")
-    wrongly_coded_control = reviewed_status & is_control & has_mechanism & primary.ne("NOT_APPLICABLE_NO_ERROR")
-    if wrongly_coded_control.any():
-        ids = review.loc[wrongly_coded_control, "post_id"].astype(str).tolist()[:10]
-        raise ValueError(f"Correct-control cases must have a blank primary code or NOT_APPLICABLE_NO_ERROR; invalid coding for post_id(s): {ids}")
-
-    valid_review = review[reviewed_status].copy()
-    valid_review["primary_error_mechanism"] = valid_review["primary_error_mechanism"].astype(str).str.strip()
-    mechanism_review = valid_review[
-        valid_review["comparison_outcome"].astype(str).isin(error_outcomes)
-        & valid_review["primary_error_mechanism"].ne("")
-        & valid_review["primary_error_mechanism"].ne("NOT_APPLICABLE_NO_ERROR")
-    ].copy()
-    if mechanism_review.empty:
-        raise ValueError("No completed, mechanism-coded error cases detected. Correct controls alone cannot produce an error-mechanism summary.")
-
-    total_mechanism_reviewed = len(mechanism_review)
-    mech_counts = mechanism_review["primary_error_mechanism"].value_counts().to_dict()
+    bundle = _verify_stage_bundle(STAGE_ROOT, stage=STAGE, script_name=SCRIPT_NAME, marker_name="stage16_complete.json")
+    if bundle["manifest"].get("config", {}).get("review_sample", {}).get("policy") != REVIEW_POLICY:
+        raise ValueError("Stage 16 bundle does not use the all-error census policy; regenerate Stage 16 first")
+    template = _keyed_review(_read_review_csv(STAGE_ROOT / "stage16_manual_review_sample_template.csv"), "Immutable template")
+    ledger = _keyed_review(_read_review_csv(STAGE_ROOT / "stage16_all_oof_cases.csv"), "Immutable ledger")
+    expected_sample, _ = _select_review_sample(ledger.reset_index(drop=True))
+    if set(template.index) != set(expected_sample["post_id"]):
+        raise ValueError("Immutable worksheet does not cover exactly all observed error cases")
+    worksheet_sha = _sha(path)
+    review = _keyed_review(_read_review_csv(path), "Manual review worksheet")
+    if set(review.index) != set(template.index) or len(review) != len(template):
+        raise ValueError("Review worksheet post_id set differs from the immutable error census; do not add or remove cases")
+    required = set(template.columns) | set(REVIEW_FIELDS)
+    if required - set(review.columns):
+        raise ValueError(f"Review worksheet lacks required fields: {sorted(required - set(review.columns))}")
+    immutable_fields = [col for col in template.columns if col not in REVIEW_FIELDS]
+    _assert_unchanged_fields(template, review, immutable_fields)
+    _assert_unchanged_fields(ledger, review, list(ledger.columns))
+    if not review["comparison_outcome"].isin(ERROR_OUTCOMES).all():
+        raise ValueError("Correct-only controls are not eligible for the error census")
+    primary = review["primary_error_mechanism"].str.strip()
+    secondary = review["secondary_error_mechanism"].str.strip()
+    status = review["adjudication_status"].str.strip().str.casefold()
+    confidence = review["reviewer_confidence"].str.strip().str.casefold()
+    unfinished = ~status.isin(COMPLETED_REVIEW_STATUSES)
+    if unfinished.any():
+        raise ValueError(f"{int(unfinished.sum())} error cases still need human verification; example post_ids: {review.index[unfinished].tolist()[:10]}")
+    invalid = ~primary.isin(VALID_REVIEW_CODES)
+    if invalid.any():
+        raise ValueError(f"Missing/invalid primary code for post_id(s): {review.index[invalid].tolist()[:10]}")
+    invalid_secondary = secondary.ne("") & (~secondary.isin(RESOLVED_REVIEW_CODES) | secondary.eq(primary))
+    if invalid_secondary.any():
+        raise ValueError(f"Invalid or duplicate secondary mechanism for post_id(s): {review.index[invalid_secondary].tolist()[:10]}")
+    if (~confidence.isin({"high", "medium", "low"})).any() or review["review_notes"].str.strip().eq("").any():
+        raise ValueError("Every reviewed error needs reviewer_confidence (high/medium/low) and evidence in review_notes")
+    unresolved = primary.eq(UNCERTAIN_CODE)
+    if not unresolved.equals(status.eq("unresolved")) or (unresolved & confidence.ne("low")).any():
+        raise ValueError("Use status 'unresolved', primary UNCERTAIN_NEEDS_ADJUDICATION and low confidence for reviewed but unresolved cases; these three must agree")
+    if (unresolved & secondary.ne("")).any():
+        raise ValueError("Unresolved cases must have a blank secondary mechanism")
+    review = review.reset_index(drop=True)
+    review["primary_error_mechanism"] = primary.to_numpy()
+    review["secondary_error_mechanism"] = secondary.to_numpy()
+    review["reviewer_confidence"] = confidence.to_numpy()
+    review["adjudication_status"] = status.to_numpy()
+    resolved = review[review["primary_error_mechanism"].isin(RESOLVED_REVIEW_CODES)].copy()
+    n_reviewed, n_resolved = len(review), len(resolved)
+    n_unresolved = n_reviewed - n_resolved
     summary_rows = []
-    mechanism_codes = [item["code"] for item in ERROR_MECHANISMS] + ["OTHER", "UNCERTAIN_NEEDS_ADJUDICATION"]
+    codes = [item["code"] for item in ERROR_MECHANISMS] + ["OTHER", UNCERTAIN_CODE]
     label_by_code = {item["code"]: item["label"] for item in ERROR_MECHANISMS + REVIEW_ONLY_CODES}
-    for code in mechanism_codes:
-        n = int(mech_counts.get(code, 0))
+    counts = review["primary_error_mechanism"].value_counts()
+    for code in codes:
+        n = int(counts.get(code, 0))
+        is_resolved = code != UNCERTAIN_CODE
         summary_rows.append({"primary_error_mechanism": code, "label": label_by_code[code],
-                             "mechanism_coded_error_cases_n": n, "pct_of_mechanism_coded_error_cases": 100.0*n/total_mechanism_reviewed if total_mechanism_reviewed else 0.0,
-                             "denominator_mechanism_coded_error_cases": total_mechanism_reviewed,
-                             "interpretation_warning": "Descriptive distribution among completed, stratified review error cases; not population prevalence."})
+            "reviewed_error_cases_n": n, "pct_of_all_reviewed_error_cases": 100.0*n/n_reviewed if n_reviewed else np.nan,
+            "denominator_all_reviewed_error_cases": n_reviewed,
+            "mechanism_coded_error_cases_n": n if is_resolved else 0,
+            "pct_of_mechanism_coded_error_cases": 100.0*n/n_resolved if n_resolved and is_resolved else np.nan,
+            "denominator_mechanism_coded_error_cases": n_resolved,
+            "unresolved_error_cases_n": n if not is_resolved else 0,
+            "interpretation_warning": "Observed error-case distribution in the matched OOF cohort; mechanisms are reviewer interpretations, not proven model causes or population prevalence."})
     detail_rows = []
-    grouping = mechanism_review.groupby(["comparison_outcome", "context_type", "gold_label", "primary_error_mechanism"], dropna=False, sort=True)
-    for keys, frame in grouping:
-        outcome, context_type, gold_label, mechanism = keys
-        detail_rows.append({"comparison_outcome": outcome, "context_type": context_type, "gold_label": gold_label,
-                            "primary_error_mechanism": mechanism, "reviewed_cases_n": len(frame),
-                            "post_ids": ";".join(frame["post_id"].astype(str).tolist())})
-
+    keys = ["comparison_outcome", "context_type", "gold_label", "primary_error_mechanism"]
+    for values, group in review.groupby(keys, dropna=False, sort=True):
+        detail_rows.append({**dict(zip(keys, values)), "reviewed_cases_n": len(group),
+                            "post_ids": ";".join(group["post_id"])})
     coverage_rows = []
     for outcome, group in review.groupby("comparison_outcome", dropna=False, sort=True):
-        is_reviewed = reviewed_status.loc[group.index]
-        coded_error = is_reviewed & group["comparison_outcome"].astype(str).isin(error_outcomes) & primary.loc[group.index].ne("") & primary.loc[group.index].ne("NOT_APPLICABLE_NO_ERROR")
-        coverage_rows.append({"comparison_outcome": outcome, "sample_cases_n": len(group), "reviewed_cases_n": int(is_reviewed.sum()),
-                              "reviewed_pct_within_outcome": 100.0*float(is_reviewed.mean()) if len(group) else 0.0,
-                              "mechanism_coded_error_cases_n": int(coded_error.sum()),
-                              "not_yet_reviewed_n": int((~is_reviewed).sum()),
-                              "interpretation_note": "Coverage of the stratified manual-review sample; not population prevalence."})
-
-    outputs_dir = REVIEW_DIR
-    summary_path = outputs_dir / "stage16_error_mechanism_summary.csv"
-    detail_path = outputs_dir / "stage16_error_mechanisms_by_outcome_context_gold.csv"
-    coverage_path = outputs_dir / "stage16_review_coverage_summary.csv"
-    _write_csv(summary_path, pd.DataFrame(summary_rows))
-    _write_csv(detail_path, pd.DataFrame(detail_rows, columns=["comparison_outcome", "context_type", "gold_label", "primary_error_mechanism", "reviewed_cases_n", "post_ids"]))
-    _write_csv(coverage_path, pd.DataFrame(coverage_rows))
-    # Preserve representative *error* cases only; correct predictions are
-    # controls and cannot be presented as examples of an error mechanism.
-    representative = mechanism_review.sort_values(
-        ["comparison_outcome", "context_type", "gold_label", "primary_error_mechanism", "post_id"], kind="mergesort"
-    ).groupby(["comparison_outcome", "context_type", "gold_label", "primary_error_mechanism"], dropna=False, sort=True).head(1)
-    representative_path = outputs_dir / "stage16_representative_reviewed_cases.csv"
-    _write_csv(representative_path, representative)
-
-    # Duplicate finalized review tables into the thesis-table export folder;
-    # they remain separate from the immutable Stage 16 base-run bundle.
-    TABLES_DIR.mkdir(parents=True, exist_ok=True)
-    exported_review_paths = []
-    for source in (summary_path, detail_path, coverage_path, representative_path):
-        destination = TABLES_DIR / source.name
-        shutil.copy2(source, destination)
-        exported_review_paths.append(destination)
+        unresolved_n = int(group["primary_error_mechanism"].eq(UNCERTAIN_CODE).sum())
+        coverage_rows.append({"comparison_outcome": outcome, "sample_cases_n": len(group), "reviewed_cases_n": len(group),
+                              "reviewed_pct_within_outcome": 100.0, "mechanism_coded_error_cases_n": len(group)-unresolved_n,
+                              "unresolved_cases_n": unresolved_n, "not_yet_reviewed_n": 0,
+                              "interpretation_note": "Complete review of observed errors; unresolved cases reported separately."})
+    coverage_columns = ["comparison_outcome", "sample_cases_n", "reviewed_cases_n", "reviewed_pct_within_outcome",
+                        "mechanism_coded_error_cases_n", "unresolved_cases_n", "not_yet_reviewed_n", "interpretation_note"]
+    # Prefer high-confidence examples; low-confidence/unresolved cases remain in
+    # the detailed review but are not offered as representative positive findings.
+    representative = resolved[resolved["reviewer_confidence"].isin({"high", "medium"})].copy()
+    representative["_confidence_rank"] = representative["reviewer_confidence"].map({"high": 0, "medium": 1})
+    representative = representative.sort_values(keys + ["_confidence_rank", "post_id"], kind="mergesort").groupby(keys, dropna=False, sort=True).head(1).drop(columns="_confidence_rank")
+    context_rows = []
+    for context, cohort in ledger.groupby("context_type", dropna=False, sort=True):
+        group = review[review["context_type"] == context]
+        eligible = int(cohort["comparison_outcome"].isin(ERROR_OUTCOMES).sum())
+        n_undetermined = int(group["primary_error_mechanism"].eq(UNCERTAIN_CODE).sum())
+        context_rows.append({"context_type": context, "n_oof_cases": len(cohort), "eligible_error_cases_n": eligible,
+                             "reviewed_error_cases_n": len(group), "resolved_mechanism_cases_n": len(group)-n_undetermined,
+                             "unresolved_error_cases_n": n_undetermined,
+                             "review_coverage_pct": 100.0*len(group)/eligible if eligible else np.nan})
+    output_frames = {
+        "stage16_error_mechanism_summary.csv": pd.DataFrame(summary_rows),
+        "stage16_error_mechanisms_by_outcome_context_gold.csv": pd.DataFrame(detail_rows, columns=keys+["reviewed_cases_n", "post_ids"]),
+        "stage16_review_coverage_summary.csv": pd.DataFrame(coverage_rows, columns=coverage_columns),
+        "stage16_representative_reviewed_cases.csv": representative,
+        "stage16_review_coverage_by_context.csv": pd.DataFrame(context_rows),
+        "stage16_unresolved_review_cases.csv": review[review["primary_error_mechanism"].eq(UNCERTAIN_CODE)].copy(),
+    }
+    destinations = [dir / name for dir in (REVIEW_DIR, TABLES_DIR) for name in output_frames]
+    destinations += [REVIEW_DIR / "stage16_review_manifest.json", TABLES_DIR / "stage16_review_export_manifest.json"]
+    existing = [p for p in destinations if p.exists()]
+    if existing:
+        raise FileExistsError("Finalized review artifacts already exist; archive before re-finalizing: " + ", ".join(map(str, existing)))
+    if _sha(path) != worksheet_sha:
+        raise RuntimeError("Review worksheet changed during finalization; rerun after saving and closing it")
+    for name, frame in output_frames.items():
+        _write_csv(REVIEW_DIR / name, frame)
+        TABLES_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REVIEW_DIR / name, TABLES_DIR / name)
+    fingerprint = bundle["fingerprint"]
     _write_json(TABLES_DIR / "stage16_review_export_manifest.json", {
         "schema_version": eu.CONFIG_SCHEMA_VERSION, "run_id": eu.RUN_ID, "stage": "16-review",
-        "source_stage16_manifest_fingerprint": _read_json(STAGE_ROOT / eu.RUN_MANIFEST_NAME).get("fingerprint"),
-        "worksheet_sha256": _sha(path),
-        "files_sha256": {file.name: _sha(file) for file in exported_review_paths},
+        "source_stage16_manifest_fingerprint": fingerprint,
+        "worksheet_sha256": worksheet_sha,
+        "files_sha256": {name: _sha(TABLES_DIR / name) for name in output_frames},
     })
-    review_manifest = {
+    manifest = {
         "schema_version": eu.CONFIG_SCHEMA_VERSION, "run_id": eu.RUN_ID, "stage": "16-review",
-        "source_stage16_manifest_fingerprint": _read_json(STAGE_ROOT / eu.RUN_MANIFEST_NAME).get("fingerprint") if (STAGE_ROOT / eu.RUN_MANIFEST_NAME).is_file() else None,
-        "worksheet_path": str(path.resolve()), "worksheet_sha256": _sha(path),
-        "completed_reviewed_cases_n": int(valid_review.shape[0]),
-        "mechanism_coded_error_cases_n": int(total_mechanism_reviewed),
-        "outputs_sha256": {p.name: _sha(p) for p in (summary_path, detail_path, coverage_path, representative_path)},
-        "warning": "Manual mechanism findings apply to the reviewed stratified error sample only; do not present mechanism percentages as population prevalence.",
+        "source_stage16_manifest_fingerprint": fingerprint, "review_policy": REVIEW_POLICY,
+        "worksheet_path": str(path.resolve()), "worksheet_sha256": worksheet_sha,
+        "eligible_error_cases_n": n_reviewed, "completed_reviewed_cases_n": n_reviewed,
+        "mechanism_coded_error_cases_n": n_resolved, "unresolved_error_cases_n": n_unresolved,
+        "low_confidence_cases_n": int(review["reviewer_confidence"].eq("low").sum()),
+        "outputs_sha256": {name: _sha(REVIEW_DIR / name) for name in output_frames},
+        "warning": "Complete coverage of observed errors in the matched OOF cohort; not population prevalence. Human completion statuses are reviewer attestations, not verified reviewer identity.",
     }
-    _write_json(outputs_dir / "stage16_review_manifest.json", review_manifest)
-    return review_manifest
+    _write_json(REVIEW_DIR / "stage16_review_manifest.json", manifest)
+    return manifest
+
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Stage 16: prediction-driven OOF error analysis.")
     parser.add_argument("--validate-only", action="store_true", help="Audit Stage 11/15 and C0/C_best OOF artifacts without writing Stage 16 outputs.")
-    parser.add_argument("--target-review-sample-size", type=int, default=DEFAULT_REVIEW_SAMPLE_SIZE,
-                        help=f"Target number of cases for manual review (default {DEFAULT_REVIEW_SAMPLE_SIZE}); capped by available cases and adaptively allocated.")
-    parser.add_argument("--review-seed", type=int, default=DEFAULT_REVIEW_SEED, help="Fixed random seed for reproducible stratified review sampling.")
+    parser.add_argument("--reuse-review", type=Path, default=None, help="Optional archived worksheet; carry forward compatible annotations as pending human verification when regenerating Stage 16.")
     parser.add_argument("--finalize-review", action="store_true", help="Summarize human annotations in results/manual_review/stage16_manual_review_sample.csv; do not rerun Stage 16.")
     parser.add_argument("--review-file", type=Path, default=None, help="Optional completed worksheet path for --finalize-review.")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.validate_only and args.finalize_review:
+        parser.error("--validate-only and --finalize-review are mutually exclusive")
+    if args.finalize_review and args.reuse_review is not None:
+        parser.error("--reuse-review is used only when generating a new Stage 16 bundle")
+    if args.review_file is not None and not args.finalize_review:
+        parser.error("--review-file requires --finalize-review")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1156,30 +1248,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.finalize_review:
         review_path = args.review_file or REVIEW_WORKSHEET_PATH
         manifest = _summarize_review_annotations(review_path)
-        print(f"Finalized manual review: {manifest['completed_reviewed_cases_n']} completed cases")
+        print(f"Finalized manual review: {manifest['completed_reviewed_cases_n']} reviewed errors; {manifest['mechanism_coded_error_cases_n']} resolved, {manifest['unresolved_error_cases_n']} unresolved")
         print(f"Mechanism summary: {REVIEW_DIR / 'stage16_error_mechanism_summary.csv'}")
         print(f"Grouped details: {REVIEW_DIR / 'stage16_error_mechanisms_by_outcome_context_gold.csv'}")
         print(f"Representative reviewed cases: {REVIEW_DIR / 'stage16_representative_reviewed_cases.csv'}")
         print(f"Review coverage summary: {REVIEW_DIR / 'stage16_review_coverage_summary.csv'}")
         return 0
 
-    if args.target_review_sample_size < 1:
-        raise ValueError("--target-review-sample-size must be >= 1")
-    upstream = _load_upstream(review_sample_size=args.target_review_sample_size, review_seed=args.review_seed, validate_only=args.validate_only)
+    upstream = _load_upstream(validate_only=args.validate_only)
     ledger = _build_case_ledger(upstream)
-    sample, sample_details = _select_review_sample(ledger, args.target_review_sample_size, args.review_seed)
-    tables = _metrics_tables(ledger, upstream)
-    tables.update(_outcome_tables(ledger, upstream))
-    tables.update(_context_type_tables(ledger, upstream))
+    sample, sample_details = _select_review_sample(ledger)
+    editable_review = sample.copy()
+    if args.reuse_review is not None:
+        editable_review, reuse_details = _reuse_review_annotations(ledger, sample, args.reuse_review)
+        sample_details["annotation_reuse"] = reuse_details
+    logical_tables = _metrics_tables(ledger, upstream)
+    logical_tables.update(_outcome_tables(ledger, upstream))
+    logical_tables.update(_context_type_tables(ledger, upstream))
+    tables = _canonical_table_names(logical_tables)
+    tables["stage16_review_population_coverage.csv"] = _review_population_coverage(ledger, sample)
     tables["stage16_all_oof_cases.csv"] = ledger
     tables["stage16_manual_review_sample_template.csv"] = sample
     tables["stage16_codebook.csv"] = _make_codebook(ledger)
     summary = _make_readme(upstream, sample_details)
+    if set(tables) | {"stage16_summary.json"} != set(_expected_output_names()):
+        raise AssertionError("Stage 16 output filename contract mismatch")
 
     if args.validate_only:
         print("Stage 16 validation passed.")
         print(f"Selected backbone={upstream['backbone']}; C_best=C{upstream['c_best']}; OOF cases={len(ledger)}")
-        print(f"Review target={args.target_review_sample_size}; effective sample={len(sample)}; seed={args.review_seed}")
+        print(f"Eligible errors={len(sample)}; correct-only cases excluded={sample_details['excluded_correct_cases_n']}")
+        if "annotation_reuse" in sample_details:
+            print(f"Prior proposals carried forward={sample_details['annotation_reuse']['imported_error_annotations_n']}")
         print("No files were written.")
         return 0
 
@@ -1191,14 +1291,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     # all source documents and inputs; output tables are hashed by the index.
     try:
         manifest = _make_stage_manifest(upstream, tables, sample_details, figures)
-        _publish(upstream, tables, sample, sample_details, summary, figures, figure_staging_dir, manifest)
+        _publish(upstream, tables, sample, sample_details, summary, figures, editable_review, figure_staging_dir, manifest)
     finally:
         if figure_staging_dir.exists():
             shutil.rmtree(figure_staging_dir)
     print(f"Stage 16 completed. Authoritative bundle: {STAGE_ROOT}")
     print(f"Full OOF case ledger: {TABLES_DIR / 'stage16_all_oof_cases.csv'} ({len(ledger)} rows)")
     print(f"Thesis context-type crosstab: {TABLES_DIR / 'stage16_context_type_crosstab.csv'}")
-    print(f"Editable manual review sample: {REVIEW_WORKSHEET_PATH} ({len(sample)} rows)")
+    print(f"Editable error-census review: {REVIEW_WORKSHEET_PATH} ({len(sample)} rows; all observed errors)")
+    if "annotation_reuse" in sample_details:
+        print(f"Prior proposals carried forward={sample_details['annotation_reuse']['imported_error_annotations_n']}; confirm them before finalization.")
     print("After review, run: python scripts/16_error_analysis.py --finalize-review")
     return 0
 

@@ -1,0 +1,3 @@
+﻿evaluation_model,context_size,backbone,training_strategy,n_examples,accuracy,macro_precision,macro_recall,macro_f1,weighted_precision,weighted_recall,weighted_f1
+C0,0,indobertweet,ITFT (Experiment II-A),900,0.8844444444444445,0.8847330328057798,0.8844444444444445,0.8845289517390277,0.8847330328057799,0.8844444444444445,0.8845289517390277
+C_best,1,indobertweet,ITFT (Experiment II-A),900,0.9,0.9005947143364362,0.9,0.900004402110078,0.9005947143364362,0.9,0.900004402110078

@@ -1,0 +1,27 @@
+{
+  "manifest_fingerprint": "4caa1b8b55cfa966fd95a692e38c62ce080bc57a7ec5cc1084e5c1c92a7d66d1",
+  "run_id": "left_truncation_v2",
+  "schema_version": "thesis-run-config-v3",
+  "script_name": "scripts/16_error_analysis.py",
+  "sha256": {
+    "_run_manifest.json": "c53693b6ac509709dcd8a6ae74dca6dd576d2bc6b9d08eef52f2fee0befe30a8",
+    "confusion_matrix": "5a57eedbcb2314c14ee1065f243d7ddc94836096b4f8e3d1d4e681c0301e8064",
+    "context_type_by_gold": "6778577034203eab8140f1f4a9b3e42a1ce415ca148713d72c451b33943529ec",
+    "context_type_crosstab": "52b0bc242878e5f963aeca5c24597f5cd0a73600059eb9cc6b3a5749353ac5bd",
+    "error_profile_by_gold_label": "e86579957ce6780a51651a4e47bdeab34dd27bda24a19b94bde387a2be7bd97c",
+    "evaluation_summary": "96283a58f8d5f5469519876f47a9f72a5cda881a0eef5894c7319785ab5addcc",
+    "figures/stage16_accuracy_by_context_type.png": "adc4b608847ac67ddeeb3e706f092d2a14c22f9911c8f302518a6e9d4d4a8016",
+    "figures/stage16_outcome_distribution.png": "621be588063871b379a6913c2570852f4adea14b1ff0b876600415adcaf401d9",
+    "outcome_by_gold_label": "ae43e0055bf8ca17e8fb5adfe0bb34377db05980d58e2028957a7c62e62d5066",
+    "outcome_summary": "1b1a2b40711937123a96c632165f81cd807007226a240ee012c6bfe1b4dc707a",
+    "paired_bootstrap": "ce7bd20e8223d1809a9a9fa3c470feaa2dbf9dc9d76180db721bce3c9a4e84c3",
+    "per_class_metrics": "95e5c7dc7da8570c4d96852dd7e689a32fbf8d855f718c8385e6d048941af594",
+    "prediction_transitions": "926ec9ec0a076aa1cf4b108fdfc55359aadd46b127aafb45007339abc7333041",
+    "probability_diagnostics": "fb1d3835aa97ccd964fcdfaad139caacb1fb40c7b017fb597598baec360020a5",
+    "stage16_all_oof_cases.csv": "2c9bedb0ccf911698b0194c4720787029224c833d08c897fdff2996314fed57b",
+    "stage16_codebook.csv": "b3f876cbc63d4fd23f89b7c123490be166e0cfd077c14501f93565f5c51e93b1",
+    "stage16_manual_review_sample_template.csv": "3b4f579d50173ec023233ea51f170e2a16728aef52b61f622cf960b185dc0e00",
+    "stage16_summary.json": "4ac94060c5b4879a724a2fa0cdd34ee80ac563715f529df84618362a420841c3"
+  },
+  "stage": 16
+}
