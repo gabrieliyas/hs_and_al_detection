@@ -1,5 +1,6 @@
-*.json text eol=lf
 results/backbone_decision.json -text
+results/training_strategy_decision.json -text
+*.json text eol=lf
 *.csv  text eol=lf
 *.py   text eol=lf
 *.md   text eol=lf
