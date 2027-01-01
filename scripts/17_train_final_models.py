@@ -30,6 +30,7 @@ match the current inputs and code.
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import os
@@ -38,6 +39,7 @@ import shutil
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -899,6 +901,22 @@ def _training_dataset_class(torch: Any):
     return TokenizedTextDataset
 
 
+_SNAPSHOT_COMMIT_PATTERN = re.compile(r"snapshots[\\/]([0-9a-fA-F]{40})(?:[\\/]|$)")
+
+
+@lru_cache(maxsize=None)
+def _resolve_snapshot_commit(repo_id: str, revision: str) -> str | None:
+    """Return the commit hash in the Hub cache path of ``repo_id`` at ``revision``.
+
+    Fallback for transformers versions that leave ``_commit_hash`` unset.
+    """
+    from huggingface_hub import hf_hub_download
+
+    cached_file = hf_hub_download(repo_id=repo_id, filename="config.json", revision=revision)
+    match = _SNAPSHOT_COMMIT_PATTERN.search(str(cached_file))
+    return match.group(1).lower() if match else None
+
+
 def _load_training_dependencies():
     try:
         import torch
@@ -944,18 +962,26 @@ def _load_model_and_tokenizer(
     model.config.label2id = eu.LABEL2ID
     model.config.problem_type = "single_label_classification"
     if strategy == "direct":
-        resolved = str(getattr(model.config, "_commit_hash", "") or "").lower()
+        resolved = str(
+            getattr(model.config, "_commit_hash", None)
+            or _resolve_snapshot_commit(spec.hf_model_id, str(mode_config["model_revision"]))
+            or ""
+        ).lower()
         expected = str(mode_config["model_revision"]).lower()
         if resolved != expected:
             raise RuntimeError(f"Base model resolved to revision {resolved!r}; expected pinned revision {expected!r}")
-        token_resolved = getattr(tokenizer, "_commit_hash", None) or (getattr(tokenizer, "init_kwargs", {}) or {}).get("_commit_hash")
+        token_resolved = (
+            getattr(tokenizer, "_commit_hash", None)
+            or (getattr(tokenizer, "init_kwargs", {}) or {}).get("_commit_hash")
+            or _resolve_snapshot_commit(spec.hf_model_id, str(mode_config["tokenizer_revision"]))
+        )
         if not token_resolved or str(token_resolved).lower() != str(mode_config["tokenizer_revision"]).lower():
             raise RuntimeError(f"Tokenizer revision {token_resolved!r} differs from the pinned revision")
     return model, tokenizer
 
 
 def _make_training_arguments(TrainingArguments: Any, *, output_dir: Path, config: Mapping[str, Any], use_cuda: bool, disable_tqdm: bool):
-    return TrainingArguments(
+    kwargs: dict[str, Any] = dict(
         output_dir=str(output_dir),
         num_train_epochs=int(config["num_train_epochs"]),
         per_device_train_batch_size=int(config["per_device_train_batch_size"]),
@@ -976,6 +1002,27 @@ def _make_training_arguments(TrainingArguments: Any, *, output_dir: Path, config
         dataloader_num_workers=0,
         remove_unused_columns=True,
     )
+    # Newer transformers releases reject some keys (e.g. warmup_ratio). A key is
+    # omitted only when its configured value equals the library default, so
+    # omitting it cannot change training (same rule as Stage 14).
+    parameters = inspect.signature(TrainingArguments.__init__).parameters
+    default_equivalents: dict[str, Any] = {
+        "warmup_ratio": 0.0,
+        "lr_scheduler_type": "linear",
+        "data_seed": kwargs["seed"],
+    }
+    for key, default_value in default_equivalents.items():
+        if key in parameters:
+            continue
+        if kwargs[key] != default_value:
+            raise RuntimeError(
+                f"The installed transformers does not accept TrainingArguments({key}=...) and the configured "
+                f"value {kwargs[key]!r} differs from the library default {default_value!r}"
+            )
+        del kwargs[key]
+    if "disable_tqdm" not in parameters:
+        del kwargs["disable_tqdm"]  # cosmetic only
+    return TrainingArguments(**kwargs)
 
 
 def _write_mode_complete(
