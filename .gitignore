@@ -26,6 +26,12 @@ results/raw/*
 results/manual_review/*
 !results/manual_review/.gitkeep
 
+# Stage 16 tables with post and parent texts
+results/tables/**/stage16_all_oof_cases.csv
+results/tables/**/stage16_manual_review_sample_template.csv
+results/tables/**/stage16_representative_reviewed_cases.csv
+results/tables/**/stage16_unresolved_review_cases.csv
+
 # --- Python ---
 __pycache__/
 *.py[cod]

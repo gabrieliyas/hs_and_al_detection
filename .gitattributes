@@ -1,6 +1,8 @@
-results/backbone_decision.json -text
-results/training_strategy_decision.json -text
 *.json text eol=lf
 *.csv  text eol=lf
 *.py   text eol=lf
 *.md   text eol=lf
+
+# Published results are hashed byte for byte, so Git must not convert them.
+# Keep this rule last: a later matching line overrides an earlier one.
+results/** -text
